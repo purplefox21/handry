@@ -1,0 +1,1945 @@
+// Handry · © 2026 Berat Olekli (purplefox) · github.com/purplefox21/handry
+// Desktop hands: any Mac app through its accessibility tree (bin/jevis-ax).
+// Same idea as the browser: list the controls, let Jev pick the one the
+// instruction means, press it. Terminals and app-quitting keys need consent.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { ROOT, config, homeDir, loadState, saveState, PACKAGED, HOME } from '../core/config.js';
+import { JevisError } from '../core/errors.js';
+import { desktopHumanOn } from './human.js';
+import * as jev from '../core/jev.js';
+import { needsConfirm, confirmAction, dialogOpen, harmlessByKind } from '../guard/confirm.js';
+import { isStopped } from '../guard/stop.js';
+import { APP_NAME } from '../core/brand.js';
+import { T } from '../core/i18n.js';
+import { rememberMenus, soundKey, soundsLike } from '../core/computer.js';
+import * as overlay from './overlay.js';
+import { fold, nameScore } from '../core/nojev.js';
+
+const execFileAsync = promisify(execFile);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const pct = p => Math.round((p || 0) * 100);
+const clean = s => String(s ?? '').replace(/[‎‏‪-‮]/g, '').replace(/\s+/g, ' ').trim();
+
+const HELPER = path.join(ROOT, 'bin', 'jevis-ax');
+const SOURCE = path.join(ROOT, 'hands', 'ax-helper', 'main.swift');
+
+// Typing here runs shell commands, so the user sees the text first.
+const SHELL_APPS = new Set(['com.apple.Terminal', 'com.googlecode.iterm2', 'dev.warp.Warp-Stable', 'com.github.wez.wezterm', 'net.kovidgoyal.kitty', 'co.zeit.hyper', 'io.alacritty', 'com.mitchellh.ghostty']);
+export const DANGEROUS_KEYS = new Set(['cmd+q', 'cmd+option+escape', 'cmd+alt+escape', 'cmd+option+esc', 'cmd+alt+esc', 'cmd+shift+delete', 'cmd+delete', 'cmd+shift+q', 'ctrl+cmd+q', 'cmd+ctrl+q', 'cmd+option+shift+q']);
+
+/** Compiles the Swift helper on first use (and after the source changes). */
+export function ensureHelper() {
+  if (PACKAGED) return; // the downloaded app brings it, built
+  const stale = !fs.existsSync(HELPER) || fs.statSync(HELPER).mtimeMs < fs.statSync(SOURCE).mtimeMs;
+  if (!stale) return;
+  fs.mkdirSync(path.dirname(HELPER), { recursive: true });
+  execFileSync('swiftc', ['-O', '-o', HELPER, SOURCE], { stdio: 'pipe' });
+}
+
+async function ax(...args) {
+  return axWithin(20000, ...args);
+}
+
+// Tests answer for the helper (args → the object it would print), so nothing touches the real mouse.
+let fakeHelper = null;
+export function useFakeHelper(fn) { fakeHelper = fn; trustedChecked = false; visibleCache = null; }
+
+/**
+ * ~/.jevis/mouse.json { at, until, kind, x, y }: Handry is about to move or press the real mouse, so the app shows
+ * Handry's own pointer until `until` (app/macos/Cursor.swift). Written just before the helper acts; a failed write
+ * never stops the action.
+ */
+function writeMouseSignal(signal) {
+  try {
+    fs.mkdirSync(HOME, { recursive: true });
+    const file = path.join(HOME, 'mouse.json');
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(signal));
+    fs.renameSync(tmp, file);
+  } catch {}
+}
+
+/** What a helper command does with the mouse: { kind, x, y, ms } (ms: how long it may take), or null (keys, reads). */
+export function mouseUse(args, human = false) {
+  const opt = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
+  const num = v => (Number.isFinite(Number(v)) ? Math.round(Number(v)) : undefined);
+  const reach = human ? 1600 : 150; // the pointer's way to the point (a human-mode glide is at most 1.4 s)
+  switch (args[0]) {
+    case 'click': return { kind: 'click', x: num(args[1]), y: num(args[2]), ms: reach + (human ? 400 : 100) * (args.includes('--double') ? 2 : 1) };
+    case 'glide': return { kind: 'move', x: num(args[1]), y: num(args[2]), ms: reach };
+    case 'scroll': {
+      const at = String(opt('--at') ?? '').split(',').map(Number);
+      return at.length === 2 && at.every(Number.isFinite) ? { kind: 'scroll', x: Math.round(at[0]), y: Math.round(at[1]), ms: reach + 300 } : null;
+    }
+    case 'drag': {
+      const via = String(opt('--via') ?? '').split(';').filter(Boolean).length;
+      const move = (num(opt('--ms')) ?? 1500) * (args.includes('--slow') ? 3 : 1);
+      return { kind: 'drag', x: num(args[1]), y: num(args[2]), ms: reach + move + (num(opt('--hold')) ?? 300) + (num(opt('--pause')) ?? 300) * (via + 1) + 300 };
+    }
+    default: return null;
+  }
+}
+
+/** ax with its own time limit: the helper is killed when it takes longer (a quick look must never hang). */
+async function axWithin(timeout, ...args) {
+  args = args.map(String);
+  const human = desktopHumanOn();
+  const use = mouseUse(args, human);
+  let signal = null;
+  if (use) {
+    const at = Date.now();
+    signal = { at, until: at + use.ms + 1200, kind: use.kind, ...(use.x !== undefined && use.y !== undefined ? { x: use.x, y: use.y } : {}) };
+    writeMouseSignal(signal);
+  }
+  try {
+    const out = await axRun(timeout, args, human);
+    if (args[0] === 'tree' && out?.elements) noteTree(out); // an action's result compares against the last read
+    // press / pressat click with the mouse only when the control has no accessibility press: known afterwards
+    if (!use && ['press', 'pressat'].includes(args[0]) && out?.method === 'click') {
+      const at = Date.now();
+      writeMouseSignal({ at, until: at + 1200, kind: 'click', ...(out.x !== undefined ? { x: out.x, y: out.y } : {}) });
+    }
+    return out;
+  } finally {
+    // done sooner than allowed for: the pointer goes 1.2 s after the action
+    if (signal) writeMouseSignal({ ...signal, until: Math.min(signal.until, Date.now() + 1200) });
+  }
+}
+
+async function axRun(timeout, args, human) {
+  if (fakeHelper) return fakeHelper(args);
+  ensureHelper();
+  try {
+    // human input (gliding pointer, key-by-key typing) only when human_mode says so
+    const env = { ...process.env, JEVIS_HUMAN: human ? '1' : '0' };
+    const { stdout } = await execFileAsync(HELPER, args, { timeout, maxBuffer: 20 * 1024 * 1024, env });
+    return JSON.parse(stdout);
+  } catch (err) {
+    let out = null;
+    try { out = JSON.parse(err.stdout); } catch {}
+    if (out?.error) throw new JevisError(out.code || 'DESKTOP', out.error);
+    throw new JevisError('DESKTOP', T(`Masaüstü yardımcısı hata verdi: ${err.message}`, `The desktop helper failed: ${err.message}`));
+  }
+}
+
+let trustedChecked = false;
+async function ensureTrusted() {
+  if (trustedChecked) return;
+  const { trusted } = await ax('trusted');
+  if (!trusted) {
+    throw new JevisError('NO_PERMISSION', T(`Erişilebilirlik izni yok. Sistem Ayarları › Gizlilik ve Güvenlik › Erişilebilirlik bölümünde ${APP_NAME} uygulamasını (ya da onu çalıştıran Terminal / VS Code'u) aç. ${APP_NAME} menüsündeki "İzinler…" penceresi doğru sayfayı açar.`, `No Accessibility permission. In System Settings › Privacy & Security › Accessibility, turn on ${APP_NAME} (or the Terminal / VS Code that runs it). The "Permissions…" window in the ${APP_NAME} menu opens the right page.`));
+  }
+  trustedChecked = true;
+}
+
+export async function apps() {
+  return (await ax('apps')).apps;
+}
+
+export async function frontmost() {
+  return ax('frontmost');
+}
+
+// What is showing on the screen (the helper's `visible`: the window list only, ~20 ms): the front app and how many of
+// its windows are on the screen, the normal windows front to back, desktop: true when nothing but the desktop shows
+// (Steam in front with its window closed). Cached 500 ms; null when the helper fails.
+const VISIBLE_MS = 500;
+let visibleCache = null; // { at, result }
+let visibleBusy = null;
+export async function visible() {
+  if (visibleCache && Date.now() - visibleCache.at <= VISIBLE_MS) return visibleCache.result;
+  if (visibleBusy) return visibleBusy;
+  visibleBusy = (async () => {
+    let r = null;
+    try { r = await axWithin(3000, 'visible'); } catch { r = null; }
+    if (!r || typeof r !== 'object' || !r.front || !Array.isArray(r.windows)) r = null;
+    visibleCache = { at: Date.now(), result: r };
+    return r;
+  })();
+  try { return await visibleBusy; } finally { visibleBusy = null; }
+}
+
+/** "--pid N" for the named app (Turkish or English name), or [] for the frontmost one. */
+async function appArgs(app) {
+  if (!app) return [];
+  if (typeof app === 'number') return ['--pid', app];
+  const list = await apps();
+  const wanted = String(app).toLowerCase();
+  let found = list.find(a => a.name.toLowerCase() === wanted || a.bundleId.toLowerCase() === wanted || a.bundleId.toLowerCase().endsWith(`.${wanted}`));
+  if (!found) {
+    const pick = await jev.pickOption('running application', app, list.map(a => `${a.name} (${a.bundleId})`));
+    if (pick.index === null || !jev.isConfident(pick)) throw new JevisError('NO_APP', T(`"${app}" adında açık bir uygulama yok. Açık olanlar: ${list.map(a => a.name).join(', ')}`, `No open app is called "${app}". Open apps: ${list.map(a => a.name).join(', ')}`));
+    found = list[pick.index];
+  }
+  return ['--pid', found.pid];
+}
+
+export function labelOf(e) {
+  const state = [];
+  if (e.value !== undefined && e.value !== '') state.push(`value: "${clean(e.value).slice(0, 40)}"`);
+  if (e.disabled) state.push('disabled');
+  if (e.focused) state.push('focused');
+  if (e.selected) state.push('selected');
+  const role = e.role === 'SeenText' ? 'seen text' : e.subrole && !e.name ? `${e.role}/${e.subrole}` : e.role;
+  return `[${role}] ${e.name || e.subrole || T('(isimsiz)', '(unnamed)')}${e.ctx ? ` — ${e.ctx}` : ''}${state.length ? ` {${state.join(', ')}}` : ''}`;
+}
+
+// Chromium/CEF windows that stayed empty after the helper's full wait (Steam's own window: its page lives in a helper
+// process): pid → { started, at }. Every tree read passes them (--no-wait-for pid:started,…); the helper skips the
+// wait only when its target's pid AND start time match, so a reused pid waits again. A read of that pid that returns
+// window controls clears the mark. Kept in memory and in a tiny file under the Handry home, so the MCP server's
+// process and the app's server share it.
+const EMPTY_TREES_FILE = path.join(HOME, 'ax-empty.json');
+const EMPTY_TREES_MAX = 40;
+let emptyTreesMem = new Map();
+function emptyTrees() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(EMPTY_TREES_FILE, 'utf8'));
+    emptyTreesMem = new Map(Object.entries(raw).filter(([, v]) => v?.started).map(([pid, v]) => [Number(pid), v]));
+  } catch {}
+  return emptyTreesMem;
+}
+function saveEmptyTrees(marks) {
+  const kept = [...marks].sort((a, b) => b[1].at - a[1].at).slice(0, EMPTY_TREES_MAX);
+  emptyTreesMem = new Map(kept);
+  try {
+    fs.mkdirSync(HOME, { recursive: true });
+    const tmp = `${EMPTY_TREES_FILE}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(kept)));
+    fs.renameSync(tmp, EMPTY_TREES_FILE);
+  } catch {}
+}
+/** The menu bar's top-level names (no Apple menu, nothing opened): ~50 ms. */
+export async function menuBar(app) {
+  return (await ax('menubar', ...(await appArgs(app)))).menus || [];
+}
+
+/** The marks now (tests): [{ pid, started, at }]. */
+export function emptyTreeMarks() { return [...emptyTrees()].map(([pid, v]) => ({ pid, ...v })); }
+const noWaitArgs = () => {
+  const marks = [...emptyTrees()];
+  return marks.length ? ['--no-wait-for', marks.map(([pid, v]) => `${pid}:${v.started}`).join(',')] : [];
+};
+/** After a window read: mark a tree that stayed empty after the full wait, clear one that has controls now. */
+function markEmptyTree(tree) {
+  if (!tree?.pid) return;
+  const marks = emptyTrees();
+  const had = marks.get(tree.pid);
+  let changed = false;
+  if (had && tree.started && had.started !== tree.started) { marks.delete(tree.pid); changed = true; } // a reused pid
+  if (tree.windowElements > 0) { if (marks.delete(tree.pid)) changed = true; }
+  else if (tree.waited && tree.windowElements === 0 && tree.started) { marks.set(tree.pid, { started: tree.started, at: Date.now() }); changed = true; }
+  if (changed) saveEmptyTrees(marks);
+}
+
+/**
+ * Controls (#d1, #d2…) and texts of an app's front window; menus optional. onlyMenus with prior (a read of the same
+ * app just before): only the menu bar is read (no window, no Chromium wait) and added after prior's controls.
+ * Menu items carry their key when they have one (S19-C, the helper's AXMenuItemCmd…): shortcut "cmd+shift+z";
+ * `node cli.js profile check` compares them with an app profile.
+ */
+export async function read({ app, menus = false, remember = true, onlyMenus = false, prior = null, see = remember } = {}) {
+  await ensureTrusted();
+  const target = await appArgs(onlyMenus && prior?.pid ? prior.pid : app);
+  // the menus-only read goes around ax(): the "what changed" note keeps the window read before it, not a menu list
+  const tree = onlyMenus
+    ? await axRun(20000, ['tree', ...target, '--only-menus'].map(String), false)
+    : await ax('tree', ...target, ...(menus ? ['--menus'] : []), ...noWaitArgs());
+  if (!onlyMenus) markEmptyTree(tree);
+  if (onlyMenus && prior) {
+    tree.elements = [...prior.elements, ...tree.elements];
+    tree.window = prior.window;
+    tree.texts = prior.texts;
+    menus = true;
+  }
+  const elements = tree.elements.map((e, i) => ({ ...e, id: `d${i + 1}`, name: clean(e.name), ctx: clean(e.ctx) }));
+  // a window without usable controls (Steam's page, a game): the words in its picture, read on this Mac, as #t1, #t2…
+  let seenText = null;
+  if (see && !onlyMenus && usableCount(elements) === 0) {
+    seenText = await seeText({ app: tree.pid }).catch(() => null);
+    if (seenText?.items?.length) elements.push(...seenText.items.map(e => ({ ...e })));
+  }
+  // the app's menu items were read anyway: what Handry knows about this Mac keeps their names (core/computer.js)
+  if (menus) { try { rememberMenus(tree.app, tree.bundleId, elements.filter(e => e.role === 'MenuItem' && e.name).map(e => e.name)); } catch {} }
+  // The window's texts are kept too: a later #dN click shows them to the risk check ("Bu belgeyi tutmak istiyor musunuz?").
+  if (remember) saveState({ desktop: { pid: tree.pid, app: tree.app, window: tree.window, texts: tree.texts.map(clean).filter(Boolean).slice(0, 12), ids: Object.fromEntries(elements.map(e => [e.id, { path: e.path, name: e.name, frame: { x: e.x, y: e.y, w: e.w, h: e.h }, ...(e.role === 'SeenText' ? { seen: true, ...(e.words ? { words: e.words } : {}) } : {}) }])) } });
+  return {
+    app: tree.app,
+    pid: tree.pid,
+    bundleId: tree.bundleId,
+    window: tree.window,
+    elements,
+    texts: tree.texts.map(clean).filter(Boolean),
+    truncated: tree.truncated,
+    ...(seenText?.items?.length ? { seen: { count: seenText.items.length, ms: seenText.ms }, seenNote: seenNote() } : {})
+  };
+}
+
+const seenNote = () => T(
+  '#t öğeleri pencerenin görüntüsünden okunan yazılar (bu pencerede düğme listesi yok); adları biraz yanlış okunmuş olabilir. desktop_click "#t3" ya da yazının kendisiyle ("Mağaza") ortasına tıklar.',
+  "#t items are words read from the window's picture (this window has no control list); their names may be slightly off. desktop_click \"#t3\" or the words themselves (\"Store\") click their middle."
+);
+
+/** Window controls a hand can use: named or with a value, not the menu bar. */
+const usableCount = elements => elements.filter(e => !/^Menu/.test(e.role || '') && e.role !== 'SeenText' && (clean(e.name) || (e.value !== undefined && e.value !== ''))).length;
+
+// ---------------------------------------------------------------------------
+// Seen text: the words in a window that has no control list (Steam's page, games, canvases), read from a picture of
+// it on this Mac (the helper's `ocr`: ScreenCaptureKit + Vision; ~0.1 s capture, ~0.3 s recognition). No model.
+// Never while a confirmation dialog is open; one capture per window (id + title) a second; at most two a second.
+// ---------------------------------------------------------------------------
+
+const SEEN_CACHE_MS = 1000;
+const SEEN_GAP_MS = 500;
+let seenCache = null; // { key, at, result }
+let seenBusy = null; // { key, promise }
+let seenLastAt = -Infinity;
+const seenByWindow = new Map(); // window key → { hash, result }: the same picture again is not recognized again
+
+/** The words in the front window of app (or the front app): { app, pid, window, windowId, bounds, items: [#t…], ms }. */
+export async function seeText({ app, maxAgeMs = SEEN_CACHE_MS } = {}) {
+  if (dialogOpen()) throw new JevisError('WAIT_USER', T('Onay penceresi açıkken ekrandaki yazılar okunmuyor.', "The words on the screen aren't read while a confirmation dialog is open."));
+  const f = await ax('frontmost', ...(await appArgs(app)));
+  if (!f?.windowId) return { app: f?.app, pid: f?.pid, window: f?.window || '', items: [], ms: null };
+  const key = `${f.pid}|${f.windowId}|${clean(f.window)}`;
+  if (maxAgeMs > 0 && seenCache?.key === key && Date.now() - seenCache.at <= maxAgeMs) return seenCache.result;
+  if (seenBusy?.key === key) return seenBusy.promise;
+  const promise = (async () => {
+    const wait = seenLastAt + SEEN_GAP_MS - Date.now();
+    if (wait > 0) await sleep(wait);
+    seenLastAt = Date.now();
+    const prev = seenByWindow.get(key);
+    const r = await ax('ocr', '--pid', f.pid, '--window', f.windowId, ...(prev?.hash ? ['--unless-hash', prev.hash] : []));
+    if (r.unchanged && prev) {
+      const result = { ...prev.result, ms: r.ms, unchanged: true, at: Date.now() };
+      seenCache = { key, at: Date.now(), result };
+      return result;
+    }
+    const items = (r.items || [])
+      .filter(it => clean(it.text) && !(clean(it.text).length <= 2 && (it.confidence ?? 1) < 0.4)) // a stray "1", "V"
+      .map((it, i) => {
+        // the words of a line with several, each with its own box: "KÜTÜPHANE" in "MAĞAZA KÜTÜPHANE TOPLULUK" is clicked by itself
+        const words = Array.isArray(it.words) ? it.words.filter(w => clean(w.text) && w.w > 0 && w.h > 0).map(w => ({ text: clean(w.text), x: w.x, y: w.y, w: w.w, h: w.h })) : [];
+        return { id: `t${i + 1}`, role: 'SeenText', name: clean(it.text), x: it.x, y: it.y, w: it.w, h: it.h, confidence: it.confidence, ...(words.length > 1 ? { words } : {}) };
+      });
+    const result = { app: f.app, pid: f.pid, bundleId: f.bundleId, window: f.window || '', windowId: f.windowId, bounds: f.bounds, items, ms: r.ms, at: Date.now() };
+    seenCache = { key, at: Date.now(), result };
+    if (r.hash) {
+      seenByWindow.delete(key);
+      seenByWindow.set(key, { hash: r.hash, result });
+      if (seenByWindow.size > 20) seenByWindow.delete(seenByWindow.keys().next().value);
+    }
+    return result;
+  })();
+  seenBusy = { key, promise };
+  try { return await promise; } finally { if (seenBusy?.promise === promise) seenBusy = null; }
+}
+
+/**
+ * How well a seen text fits a spoken target: core/nojev.js nameScore (1 the same words, 0.95 with a case or plural
+ * ending: "Kütüphanelere" → KÜTÜPHANE, "Topluluğa" → TOPLULUK; 0.9 a plural name said in the singular; less for a
+ * part; 0 for another word with a short or -me/-ma tail: "Kaydet" ≠ "Kaydetme", "Sil" ≠ "Silgi").
+ */
+export function seenScore(target, text) {
+  return nameScore(target, text);
+}
+
+/**
+ * Runs of one to four consecutive words inside a seen text of several words (not the whole of it), each with the box
+ * around its words: [{ text, x, y, w, h, from, to }] (word numbers from 1).
+ */
+export function wordRuns(item, maxLen = 4) {
+  const words = Array.isArray(item?.words) ? item.words : [];
+  const out = [];
+  if (words.length < 2) return out;
+  for (let i = 0; i < words.length; i++) {
+    for (let j = i; j < Math.min(words.length, i + maxLen); j++) {
+      if (i === 0 && j === words.length - 1) continue; // the whole item: scored as the item itself
+      const run = words.slice(i, j + 1);
+      const x0 = Math.min(...run.map(w => w.x)), x1 = Math.max(...run.map(w => w.x + w.w));
+      const y0 = Math.min(...run.map(w => w.y)), y1 = Math.max(...run.map(w => w.y + w.h));
+      out.push({ text: run.map(w => w.text).join(' '), x: x0, y: y0, w: x1 - x0, h: y1 - y0, from: i + 1, to: j + 1 });
+    }
+  }
+  return out;
+}
+
+/** A run of words inside a seen text, as a seen text of its own (#t3.2, #t3.2-3): what a click aims at and names. */
+function partItem(item, run) {
+  return { id: `${item.id}.${run.from}${run.to > run.from ? `-${run.to}` : ''}`, role: 'SeenText', name: run.text, x: run.x, y: run.y, w: run.w, h: run.h, confidence: item.confidence, ctx: item.name };
+}
+
+/**
+ * The seen texts that fit a target, best first: [{ item, score, whole? }]. A target that is one word or a few
+ * consecutive words of a longer line ("KÜTÜPHANE" in "MAĞAZA KÜTÜPHANE TOPLULUK") comes as that part (item: its own
+ * box and words, whole: the line), a little below the same words standing alone; in a long line (prose, more than six
+ * words) well below, so it is never clicked without a choice.
+ */
+export function rankSeen(target, items) {
+  const out = [];
+  for (const item of items) {
+    const score = seenScore(target, item.name);
+    let best = score > 0 ? { item, score } : null;
+    if (score < 1) {
+      const k = item.words?.length > 6 ? 0.75 : 0.98;
+      for (const run of wordRuns(item)) {
+        const s = seenScore(target, run.text);
+        if (s >= 0.7 && s * k > (best?.score ?? 0)) best = { item: partItem(item, run), score: Math.round(s * k * 1000) / 1000, whole: item };
+      }
+    }
+    if (best) out.push(best);
+  }
+  return out.sort((a, b) => b.score - a.score);
+}
+
+// ---------------------------------------------------------------------------
+// A name the recognizer wrote down by its sound ("Bim IT tracker" for "Beam Eye Tracker Demo"): tried only when
+// nothing on the screen fits by name (tree, menus, seen text). Two keys: core/computer.js soundKey (spelling by
+// sound: "ea" → "i", "ck" → "k") and its consonants alone ("bmtrkr"), since vowels are what speech recognition
+// gets wrong most. A name compared with the target is the whole name or one to four consecutive words of it from
+// the start or inside (a list row's title plus "Demo"). Never for a word that is the start of the other ("Kaydet" /
+// "Kaydetme", "Sil" / "Silgi", "Oyna" / "Oynat": endings are nameScore's business, and a different word there is a
+// different control) and never for a target shorter than four letters.
+// ---------------------------------------------------------------------------
+
+export const ALIKE_MIN = 0.85; // a winner: this or more…
+export const ALIKE_GAP = 0.08; // …and this much above any other name
+const skeleton = s => soundKey(s).replace(/[aeiouy]/g, '').replace(/(.)\1+/g, '$1');
+
+/** 0…1: how alike a spoken target and a name sound (0 when one is the start of the other). */
+export function alikeScore(target, name) {
+  const a = fold(target), b = fold(name);
+  const ta = a.replace(/\s+/g, ''), tb = b.replace(/\s+/g, '');
+  if (ta.length < 4 || !tb) return 0;
+  if (ta === tb) return 1;
+  if (tb.startsWith(ta) || ta.startsWith(tb)) return 0;
+  const bySpelling = soundsLike(a, b);
+  const x = skeleton(a), y = skeleton(b);
+  let byConsonants = 0;
+  if (x.length >= 4 && x === y) byConsonants = 0.92;
+  else if (x.length >= 6 && y.length >= 6) byConsonants = 0.92 * (1 - editDistance(x, y) / Math.max(x.length, y.length));
+  return Math.round(Math.max(bySpelling, byConsonants) * 1000) / 1000;
+}
+
+/** Names that sound like target, best first: [{ item, score }] (an item's best whole name or run of its words). */
+export function rankAlike(target, items) {
+  const out = [];
+  for (const item of items) {
+    const name = clean(item.name);
+    if (!name) continue;
+    const ws = name.split(' ');
+    let best = alikeScore(target, name);
+    for (let i = 0; i < ws.length; i++) {
+      for (let j = i; j < Math.min(ws.length, i + 4); j++) {
+        if (i === 0 && j === ws.length - 1) continue;
+        best = Math.max(best, Math.round(alikeScore(target, ws.slice(i, j + 1).join(' ')) * 0.98 * 1000) / 1000); // a part a little below the whole
+      }
+    }
+    if (best > 0) out.push({ item, score: best });
+  }
+  return out.sort((p, q) => q.score - p.score);
+}
+
+/** The single clear sound-alike among items: { hit } / { close: [two or more near the top] } / null. */
+export function pickAlike(target, items) {
+  const ranked = rankAlike(target, items).filter(c => c.score >= 0.6);
+  const top = ranked[0];
+  if (!top || top.score < ALIKE_MIN) return ranked.length ? { close: ranked.filter(c => c.score >= ALIKE_MIN - 0.15).slice(0, 6) } : null;
+  const rivals = ranked.filter(c => c !== top && top.score - c.score < ALIKE_GAP && fold(c.item.name) !== fold(top.item.name));
+  return rivals.length ? { close: [top, ...rivals].slice(0, 6) } : { hit: top };
+}
+
+function editDistance(a, b) {
+  if (a === b) return 0;
+  const m = a.length, n = b.length;
+  if (!m || !n) return Math.max(m, n);
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[n];
+}
+
+/** A seen text as a target to click: its middle in global points. */
+function seenTarget(item, seen, pick) {
+  return {
+    seen: true, name: item.name, role: 'SeenText', expect: item.name, pid: seen.pid, app: seen.app, bundleId: seen.bundleId,
+    frame: { x: item.x, y: item.y, w: item.w, h: item.h }, point: { x: Math.round(item.x + item.w / 2), y: Math.round(item.y + item.h / 2) },
+    context: seen.items.slice(0, 12).map(e => e.name), pick
+  };
+}
+
+/** A target among the seen texts: { hit } when one fits plainly, else { close } (the candidates for Jev). */
+// (S17) a candidate's place, for its number on the screen (core/candidates.js): global top-left points, or none
+const candFrame = e => (e && Number(e.w) > 0 && Number(e.h) > 0 ? { x: e.x, y: e.y, w: e.w, h: e.h } : null);
+/** The seen texts' #t ids into the #d table again (the menus read after them saved a table without them). */
+function keepSeenIds(seen) {
+  const saved = loadState().desktop;
+  if (!seen?.items?.length || !saved || String(saved.pid) !== String(seen.pid)) return;
+  if (seen.items.every(e => saved.ids?.[e.id])) return;
+  saveState({ desktop: { ...saved, ids: { ...Object.fromEntries(Object.entries(saved.ids || {}).filter(([k]) => !k.startsWith('t'))), ...Object.fromEntries(seen.items.map(e => [e.id, { name: e.name, frame: { x: e.x, y: e.y, w: e.w, h: e.h }, seen: true, ...(e.words ? { words: e.words } : {}) }])) } } });
+}
+
+async function trySeen(target, pid) {
+  const seen = await seeText({ app: pid }).catch(() => null);
+  if (!seen?.items?.length) return null;
+  // the #d table of the read just before gets the seen texts too, so a candidate's #t id can be clicked next
+  const saved = loadState().desktop;
+  if (saved && String(saved.pid) === String(seen.pid)) {
+    saveState({ desktop: { ...saved, ids: { ...Object.fromEntries(Object.entries(saved.ids || {}).filter(([k]) => !k.startsWith('t'))), ...Object.fromEntries(seen.items.map(e => [e.id, { name: e.name, frame: { x: e.x, y: e.y, w: e.w, h: e.h }, seen: true, ...(e.words ? { words: e.words } : {}) }])) } } });
+  }
+  const ranked = rankSeen(target, seen.items);
+  const top = ranked[0];
+  // the same words twice ("Mağaza" in the tab bar and in a page title) still fit: the first, top-left, is taken
+  const rival = ranked.find(c => c !== top && c.score >= (top?.score ?? 1) && fold(c.item.name) !== fold(top.item.name));
+  if (top && top.score >= 0.9 && !rival) return { hit: seenTarget(top.item, seen, { confidence: top.score, risk: null, ms: 0 }), seen };
+  return { close: ranked.filter(c => c.score >= 0.6).slice(0, 8), seen };
+}
+
+const PURPOSE = {
+  click: t => `Click or press: ${t}`,
+  type: t => `Type text into: ${t}`
+};
+
+/** Target description or #dN → { path, name, pid, bundleId, pick }. Menus are tried when the window has no match. */
+async function resolve(target, purpose, { app, withRisk = false } = {}) {
+  // #t3.2 / #t3.2-3: word 2 (words 2 to 3) of the seen text #t3, as rankSeen offers them
+  const id = String(target).trim().match(/^#([dt]\d+)(?:\.(\d+)(?:-(\d+))?)?$/);
+  if (id) {
+    const saved = loadState().desktop;
+    let entry = saved?.ids?.[id[1]];
+    if (entry && id[2]) {
+      const from = Number(id[2]), to = Number(id[3] || id[2]);
+      const run = entry.seen ? wordRuns(entry, Infinity).find(r => r.from === from && r.to === to) : null;
+      entry = run ? { name: run.text, frame: { x: run.x, y: run.y, w: run.w, h: run.h }, seen: true } : null;
+      id[1] = `${id[1]}.${id[2]}${id[3] ? `-${id[3]}` : ''}`;
+    }
+    if (!entry) throw new JevisError('STALE', T(`#${id[1]} bilinmiyor. Önce pencereyi oku (desktop_read).`, `#${id[1]} is unknown. Read the window first (desktop_read).`));
+    const front = await frontmost();
+    const risk = withRisk ? (await jev.isRisky(PURPOSE[purpose](entry.name), { app: saved.app, window: saved.window })).p : null;
+    if (entry.seen) {
+      if (purpose !== 'click') throw new JevisError('BAD_ARGS', T(`#${id[1]} ekrandaki bir yazı; ona sadece tıklanır.`, `#${id[1]} is a word on the screen; it can only be clicked.`));
+      return seenTarget({ ...entry.frame, name: entry.name }, { pid: saved.pid, app: saved.app, bundleId: front.bundleId, items: [] }, { confidence: 1, risk, ms: 0 });
+    }
+    return { path: entry.path, name: entry.name, expect: entry.name, role: '', pid: saved.pid, bundleId: front.bundleId, context: saved.texts || [], frame: entry.frame, pick: { confidence: 1, risk, ms: 0 } };
+  }
+
+  // The window first; its menus too when the window has no confident match
+  // ("Dosya > Yeni", "Biçim > Düz Metin Yap"). One helper call for the window; the menus are one more that reads
+  // only the menu bar (no second window read, no second Chromium wait).
+  // A window with no (or hardly any) usable controls (Steam's page): the words in its picture come before the menus
+  // (they are what the user points at), unless a menu is asked for; Jev chooses among them only when several fit.
+  let best = null;
+  let first = null;
+  let seen = null;
+  const wantsMenu = /(?:^|\s)(?:men[üu]\p{L}*|menu)(?:\s|$)/iu.test(String(target));
+  const risky = async el => (withRisk ? (await jev.isRisky(PURPOSE.click(el.name), { app: el.app })).p : null);
+  for (const menus of [false, true]) {
+    const r = menus ? await read({ app, onlyMenus: true, prior: first }) : (first = await read({ app, see: false }));
+    if (!menus && purpose === 'click' && !wantsMenu && usableCount(r.elements) < 3) {
+      seen = await trySeen(target, r.pid);
+      if (seen?.hit) { seen.hit.pick.risk = await risky(seen.hit); return seen.hit; }
+    }
+    if (!r.elements.length || (menus && r.elements.length === first.elements.length)) continue; // no menu bar: nothing new to pick from
+    const labels = r.elements.map(labelOf);
+    // The window's texts (a dialog's question, a form's headings) tell Jev what the buttons are about.
+    const pick = await jev.pickElement(PURPOSE[purpose](target), labels, { app: r.app, window: r.window, texts: r.texts.slice(0, 12) }, { withRisk });
+    const alternatives = pick.alternatives.filter(a => a.index !== null).map(a => ({ id: r.elements[a.index].id, label: labels[a.index], p: pct(a.p), name: r.elements[a.index].name, frame: candFrame(r.elements[a.index]) }));
+    if (pick.index !== null && jev.isConfident(pick)) {
+      const el = r.elements[pick.index];
+      return { path: el.path, name: el.name || el.subrole || el.role, expect: el.name, role: el.role, pid: r.pid, bundleId: r.bundleId, context: r.texts.slice(0, 12), frame: { x: el.x, y: el.y, w: el.w, h: el.h }, pick };
+    }
+    if (!best || (alternatives[0]?.p || 0) > (best.alternatives[0]?.p || 0)) best = { app: r.app, pid: r.pid, pick, alternatives };
+  }
+  // several seen texts fit about as well ("Mağaza" and "Mağaza Ana Sayfası"): Jev picks, on their words alone
+  if (seen?.close?.length) {
+    const items = seen.close.map(c => c.item);
+    const labels = items.map(labelOf);
+    const pick = items.length === 1 && seen.close[0].score >= 0.7
+      ? { index: 0, confidence: seen.close[0].score, alternatives: [], ms: 0 }
+      : await jev.pickElement(PURPOSE[purpose](target), labels, { app: seen.seen.app, window: seen.seen.window, texts: [] }, {});
+    if (pick.index !== null && (pick.alternatives.length === 0 || jev.isConfident(pick))) {
+      const hit = seenTarget(items[pick.index], seen.seen, { confidence: pick.confidence, risk: null, ms: pick.ms || 0 });
+      hit.pick.risk = await risky(hit);
+      return hit;
+    }
+    const alternatives = items.map((e, i) => ({ id: e.id, label: labels[i], p: pct(seen.close[i].score), name: e.name, frame: candFrame(e) }));
+    if (!best || (alternatives[0]?.p || 0) > (best.alternatives[0]?.p || 0)) best = { app: seen.seen.app, pid: seen.seen.pid, pick: { ...pick, confidence: pick.confidence ?? 0 }, alternatives };
+  }
+  // nothing fits by name: a name on the screen that sounds like it ("Bim IT tracker" → "Beam Eye Tracker Demo"),
+  // only a single clear one; several near the top are listed, never guessed
+  if (purpose === 'click' && first) {
+    const onScreen = [
+      ...first.elements.filter(e => !/^Menu/.test(e.role || '') && e.role !== 'SeenText' && clean(e.name)),
+      ...(seen?.seen?.items || [])
+    ];
+    const alike = pickAlike(target, onScreen);
+    if (alike?.hit) {
+      const el = alike.hit.item;
+      const pick = { index: null, confidence: alike.hit.score, alternatives: [], ms: 0, alike: true };
+      const hit = el.role === 'SeenText'
+        ? seenTarget(el, seen.seen, pick)
+        : { path: el.path, name: el.name, expect: el.name, role: el.role, pid: first.pid, bundleId: first.bundleId, context: first.texts.slice(0, 12), frame: { x: el.x, y: el.y, w: el.w, h: el.h }, pick };
+      hit.pick.risk = await risky({ ...hit, app: first.app });
+      return hit;
+    }
+    if (alike?.close?.length > 1) {
+      const alternatives = alike.close.map(c => ({ id: c.item.id, label: labelOf(c.item), p: pct(c.score), name: c.item.name, frame: candFrame(c.item) }));
+      keepSeenIds(seen?.seen);
+      throw new JevisError('LOW_CONFIDENCE', T(`"${target}" ekranda tam yok; sesçe benzeyen birden çok ad var. Birini #id ile seç.`, `"${target}" isn't on the screen as such; several names sound like it. Pick one by #id.`), { alternatives, app: first.app, pid: first.pid });
+    }
+  }
+  if (best && best.pick.index !== null) {
+    keepSeenIds(seen?.seen);
+    throw new JevisError('LOW_CONFIDENCE', T(`Jev "${target}" için emin değil (%${pct(best.pick.confidence)}). Adaylardan birini #id ile seçin.`, `Jev isn't sure about "${target}" (${pct(best.pick.confidence)}%). Pick one of the candidates by #id.`), { alternatives: best.alternatives, app: best.app, pid: best.pid });
+  }
+  if (!best && seen?.seen?.items?.length) {
+    const names = seen.seen.items.slice(0, 25).map(e => `#${e.id} ${e.name}`).join(', ');
+    throw new JevisError('NOT_FOUND', T(`"${target}" ${seen.seen.app} penceresinde bulunamadı (düğme listesi yok; görüntüsünde okunan yazılar: ${names}).`, `"${target}" wasn't found in ${seen.seen.app}'s window (no control list; words read from its picture: ${names}).`));
+  }
+  if (best) throw new JevisError('NOT_FOUND', T(`"${target}" ${best.app} içinde bulunamadı (pencere ve menüler).`, `"${target}" wasn't found in ${best.app} (window and menus).`), { alternatives: best.alternatives });
+  throw new JevisError('NOT_FOUND', T('Pencerede kullanılabilir öğe yok.', 'The window has no controls to use.'));
+}
+
+async function guard(el, riskP, actionText, app) {
+  const verdict = needsConfirm({ name: el.name, role: el.role }, riskP, app || '');
+  if (!verdict.ask) return null;
+  // What the window says decides what a button does: "Sil" under "Bu belgeyi tutmak istiyor musunuz?" throws a
+  // document away. Without it Jev took that "Sil" for something harmless and the user was never asked.
+  const said = el.context?.length ? T(`; pencerede: ${el.context.join(' · ').slice(0, 600)}`, `; the window says: ${el.context.join(' · ').slice(0, 600)}`) : '';
+  if (await harmlessByKind(verdict, T(`${actionText} (uygulama: ${app}${said})`, `${actionText} (app: ${app}${said})`))) return null;
+  // while the question is open, the control it is about is circled on the screen (drawn alongside: the question never waits for it)
+  const mark = el.frame?.w && config().overlay?.confirmHighlight !== false
+    ? overlay.draw({ shape: 'circle', rect: el.frame, note: T('Buna basmak istiyorum', 'I want to press this'), seconds: 900 }).catch(() => null)
+    : null;
+  const ok = await confirmAction(T(`${APP_NAME} şunu yapmak istiyor:\n\n${actionText}\n\nUygulama: ${app}\nNeden soruluyor: ${verdict.reason}\n\nİzin veriyor musun?`, `${APP_NAME} wants to do this:\n\n${actionText}\n\nApp: ${app}\nWhy you're asked: ${verdict.reason}\n\nDo you allow it?`), { keep: verdict.keep });
+  const drawn = await mark;
+  if (drawn) overlay.clear(drawn);
+  if (!ok) throw new JevisError('DENIED', T(`Kullanıcı izin vermedi: ${actionText}`, `The user didn't allow it: ${actionText}`));
+  return { reason: verdict.reason };
+}
+
+async function shellGuard(bundleId, what) {
+  if (!SHELL_APPS.has(bundleId)) return;
+  const ok = await confirmAction(T(`${APP_NAME} bir terminale şunu yapmak istiyor:\n\n${what}\n\nTerminale yazılanlar komut olarak çalışabilir. İzin veriyor musun?`, `${APP_NAME} wants to do this in a terminal:\n\n${what}\n\nWhat is typed into a terminal can run as a command. Do you allow it?`));
+  if (!ok) throw new JevisError('DENIED', T(`Kullanıcı terminal işlemine izin vermedi: ${what}`, `The user didn't allow the terminal action: ${what}`));
+}
+
+async function after(pid) {
+  await sleep(150);
+  const f = await frontmost().catch(() => ({}));
+  const base = { app: f.app, window: f.window, changedApp: f.pid !== pid };
+  return lookingNow() ? { ...base, ...(await lookNow(f)) } : base;
+}
+
+// ---------------------------------------------------------------------------
+// What an action changed. Every tree read is kept (the last one per app), so an action's result can say what changed
+// in the front window against the read just before it: new / gone / changed controls and texts, or that nothing
+// changed. A window with no readable controls (a game, a canvas, a CEF app like Steam) gets a small picture instead,
+// recorded as the last screenshot so desktop_click_at takes its pixels. Only inside withLook() (the worker's action
+// tools, core/tools.js) and only in a process that asked for it (lookAfterActions: the MCP server): the fast path and
+// the other callers keep their speed.
+// ---------------------------------------------------------------------------
+
+const lookScope = new AsyncLocalStorage();
+let lookAllowed = process.env.JEVIS_LOOK_AFTER === '1';
+const LOOK_READ_MS = 2000; // the after-read's budget (a slow Chromium tree is cut off, never waited for)
+const LOOK_LINES = 25;
+const seen = new Map(); // pid → { at, window, elements, texts }
+
+/** Turns the "what changed" block on for this process (the MCP server does). */
+export function lookAfterActions(on = true) { lookAllowed = Boolean(on); }
+/** Runs fn with the "what changed" block (unless the process didn't ask for it, or a withoutLook is around). */
+export function withLook(fn) { return !lookAllowed || lookScope.getStore() === 'off' ? fn() : lookScope.run('on', fn); }
+/** Runs fn without it (handry_do's fast path, the Claude tab tools: their own steps need no look). */
+export function withoutLook(fn) { return lookScope.run('off', fn); }
+const lookingNow = () => lookAllowed && lookScope.getStore() === 'on';
+
+function noteTree(tree) {
+  // ids as read() gives them (d1… over the whole list), menus left out (a read with menus isn't the window)
+  const elements = (tree.elements || []).map((e, i) => ({ ...e, id: `d${i + 1}`, name: clean(e.name), ctx: clean(e.ctx) })).filter(e => !/^Menu/.test(e.role || ''));
+  seen.set(String(tree.pid), { at: Date.now(), window: clean(tree.window), elements, texts: (tree.texts || []).map(clean).filter(Boolean) });
+}
+
+const elKey = e => `${e.role}|${e.name || e.subrole || ''}`;
+const elState = e => JSON.stringify([e.value ?? '', Boolean(e.disabled), Boolean(e.selected), Boolean(e.focused)]);
+const CHROME = /Close|Minimize|Zoom|FullScreen/i; // the window's own buttons
+
+/** before / after snapshots → { added, gone, changed, newTexts, goneTexts } (multisets: two "Sil" buttons are two). */
+export function treeDiff(before, now) {
+  const pool = new Map();
+  for (const e of before.elements) { const k = elKey(e); pool.set(k, [...(pool.get(k) || []), e]); }
+  const added = [], changed = [];
+  for (const e of now.elements) {
+    const list = pool.get(elKey(e));
+    if (!list?.length) { added.push(e); continue; }
+    const same = list.findIndex(b => elState(b) === elState(e));
+    const was = list.splice(same >= 0 ? same : 0, 1)[0];
+    if (same < 0) changed.push({ e, was });
+  }
+  const gone = [...pool.values()].flat();
+  const count = list => list.reduce((m, t) => m.set(t, (m.get(t) || 0) + 1), new Map());
+  const left = count(before.texts);
+  const newTexts = now.texts.filter(t => { const n = left.get(t) || 0; if (n) { left.set(t, n - 1); return false; } return true; });
+  const goneTexts = [...left.entries()].flatMap(([t, n]) => Array(n).fill(t));
+  return { added, gone, changed, newTexts, goneTexts };
+}
+
+const short = (s, n = 100) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+/** The "now" block's lines: what changed (or the window's first controls when there is nothing to compare with). */
+export function changeLines(before, now, { validId = () => false, max = LOOK_LINES } = {}) {
+  const id = e => (validId(e) ? `#${e.id} ` : '');
+  let lines;
+  let fresh = false;
+  if (!before) {
+    fresh = true;
+    lines = [...now.elements.filter(e => !CHROME.test(e.subrole || '')).map(e => `${id(e)}${labelOf(e)}`), ...now.texts.map(t => `"${short(t)}"`)];
+  } else {
+    const d = treeDiff(before, now);
+    lines = [
+      ...d.added.map(e => `+ ${id(e)}${labelOf(e)}`),
+      ...d.changed.map(({ e }) => `~ ${id(e)}${labelOf(e)}`),
+      ...d.newTexts.map(t => `+ "${short(t)}"`),
+      ...d.gone.map(e => `− ${labelOf(e)}`),
+      ...d.goneTexts.map(t => `− "${short(t)}"`)
+    ];
+  }
+  const more = lines.length - max;
+  const head = fresh
+    ? T(`Pencerede şimdi (${now.elements.length} öğe${more > 0 ? `, ilk ${max} satır` : ''}):`, `In the window now (${now.elements.length} controls${more > 0 ? `, first ${max} lines` : ''}):`)
+    : lines.length
+      ? T(`Değişenler (+ yeni, − giden, ~ değişen${more > 0 ? `; ilk ${max} satır` : ''}):`, `What changed (+ new, − gone, ~ changed${more > 0 ? `; first ${max} lines` : ''}):`)
+      : T('Pencerede hiçbir şey değişmedi (aynı öğeler ve metinler).', 'Nothing changed in the window (same controls and texts).');
+  return [head, ...lines.slice(0, max), ...(more > 0 ? [T(`… ve ${more} satır daha (hepsi: desktop_read)`, `… and ${more} more lines (all of them: desktop_read)`)] : [])];
+}
+
+async function readWithin(pid, ms) {
+  let timer;
+  const late = new Promise(resolve => { timer = setTimeout(() => resolve(null), ms); });
+  // remember: false: the #dN ids the worker already has stay as they were (an id is shown below only when it is still that control)
+  return Promise.race([read({ app: Number(pid) || pid, remember: false }).catch(() => null), late]).finally(() => clearTimeout(timer));
+}
+
+// (S18 follow-up) A window the session reads with desktop_look (core/eye.js) gets no picture in action results: the
+// eye keeps the pictures out of the deciding model's context, and an attached picture after every move would put them
+// back. Per window (pid + window id, or pid + title), for LOOK_QUIET_MS after the last look, in this process (= one
+// session). desktop_screenshot and desktop_wait change still give pictures. Setting eye.quietActions (default true).
+export const LOOK_QUIET_MS = 120_000;
+const lookedAt = new Map(); // "pid:id:<windowId>" / "pid:t:<title>" → when desktop_look last read it
+/** desktop_look read this window ({ pid, windowId, window }). */
+export function noteLooked(f, at = Date.now()) {
+  if (!f?.pid) return;
+  if (f.windowId) lookedAt.set(`${f.pid}:id:${f.windowId}`, at);
+  if (f.window) lookedAt.set(`${f.pid}:t:${f.window}`, at);
+}
+/** Was this window read with desktop_look within LOOK_QUIET_MS (and is the setting on)? */
+export function lookedRecently(f, now = Date.now()) {
+  if (!f?.pid || config().eye?.quietActions === false) return false;
+  const at = Math.max(f.windowId ? lookedAt.get(`${f.pid}:id:${f.windowId}`) || 0 : 0, f.window ? lookedAt.get(`${f.pid}:t:${f.window}`) || 0 : 0);
+  return at > 0 && now - at < LOOK_QUIET_MS;
+}
+
+/** The front window after an action: { now: text lines, shot?: { base64, mimeType, width, height, path } }. quiet: false
+ * (desktop_wait change) always gives the picture. */
+async function lookNow(f, { quiet = true } = {}) {
+  if (!f?.pid) return {};
+  const started = Date.now();
+  const kept = seen.get(String(f.pid));
+  const before = kept && Date.now() - kept.at < 120_000 ? kept : null; // an old read says nothing about this action
+  let r = await readWithin(f.pid, LOOK_READ_MS);
+  let now = r ? seen.get(String(f.pid)) : null;
+  // the UI may still be on its way (a sheet sliding in): one more short look when nothing changed yet and the read was quick
+  if (now && before && Date.now() - started < 400 && !changeLines(before, now).slice(1).length) {
+    await sleep(150);
+    r = (await readWithin(f.pid, LOOK_READ_MS)) || r;
+    now = seen.get(String(f.pid)) || now;
+  }
+  if (!r || !now) return { now: T('(Pencerenin öğeleri zamanında okunamadı; gerekirse desktop_read.)', "(The window's controls weren't read in time; use desktop_read if needed.)") };
+  const saved = loadState().desktop;
+  const validId = e => String(saved?.pid) === String(f.pid) && saved.ids?.[e.id]?.path === e.path && saved.ids[e.id].name === e.name;
+  const readable = now.elements.filter(e => (e.name || e.value) && !CHROME.test(e.subrole || ''));
+  if (readable.length < 3 && now.texts.length < 2 && f.windowId) {
+    // nothing to read in this window: a small picture of it instead (none when the session reads it with desktop_look)
+    if (quiet && lookedRecently(f)) return { now: T('Görüntü eklenmedi (bu pencereyi desktop_look ile okuyorsun); görmen gerekirse desktop_screenshot al.', 'No picture attached (you are reading this window with desktop_look); take desktop_screenshot if you need to see it.') };
+    const s = await screenshot({ max: 900 }).catch(() => null);
+    if (s) return { now: T(`Bu pencerenin okunabilir öğesi yok; küçük bir görüntüsü ekte (${s.width}×${s.height} piksel; desktop_click_at bu piksellerle tıklar).`, `This window has no readable controls; a small picture of it is attached (${s.width}×${s.height} pixels; desktop_click_at clicks in these pixels).`), shot: s };
+  }
+  return { now: changeLines(before, now, { validId }).join('\n') };
+}
+
+/** No touching the screen while a confirmation dialog waits for the user (a click could answer it). */
+function notDuringDialog() {
+  if (dialogOpen()) throw new JevisError('WAIT_USER', T('Ekranda kullanıcıya soru soran bir onay penceresi açık. Cevabını bekle; o sırada ekrana dokunmuyorum.', "A confirmation dialog is open on the screen, asking the user something. Wait for the answer; I don't touch the screen meanwhile."));
+}
+
+export async function click(target, { app } = {}) {
+  notDuringDialog();
+  await ensureTrusted();
+  const el = await resolve(target, 'click', { app, withRisk: true });
+  const alike = el.pick?.alike ? { note: T(`"${target}" ekranda yoktu; sesçe en yakın ad "${el.name}" (%${pct(el.pick.confidence)}).`, `"${target}" wasn't on the screen; the name that sounds closest is "${el.name}" (${pct(el.pick.confidence)}%).`) } : {};
+  if (el.seen) {
+    // a word read from the window's picture: a click at its middle, the same way as desktop_click_at
+    const res = await clickPoint(el.point, { pid: el.pid, app: el.app, name: el.name, frame: el.frame, riskP: el.pick.risk, windowed: true, description: T(`"${el.name}" yazısı`, `the words "${el.name}"`) });
+    return { element: { name: el.name, role: 'seen text' }, jev: { confidence: pct(el.pick.confidence), ms: el.pick.ms }, method: 'click', ...alike, ...res };
+  }
+  const approval = await guard(el, el.pick.risk, T(`"${el.name}" öğesine basmak`, `press "${el.name}"`), (await frontmost()).app);
+  const res = await ax('press', el.path, '--pid', el.pid, '--expect', el.expect || '');
+  return { element: { name: el.name, role: el.role }, jev: { confidence: pct(el.pick.confidence), ms: el.pick.ms }, method: res.method, approval, ...alike, ...(await after(el.pid)) };
+}
+
+/** With a target: fills that field. Without: types into whatever has focus. */
+export async function type(target, text, { app, submit = false } = {}) {
+  notDuringDialog();
+  await ensureTrusted();
+  if (!target) {
+    const front = await ensureFront(app);
+    await shellGuard(front.bundleId, T(`"${text}" yazmak${submit ? ' ve Enter\'a basmak' : ''}`, `type "${text}"${submit ? ' and press Enter' : ''}`));
+    await ax('type', text);
+    if (submit) await ax('key', 'return');
+    return { typed: text.length, ...(await after(front.pid)) };
+  }
+  const el = await resolve(target, 'type', { app });
+  await shellGuard(el.bundleId, T(`"${text}" yazmak`, `type "${text}"`));
+  const res = await ax('setvalue', el.path, text, '--pid', el.pid);
+  let approval = null;
+  if (submit) {
+    const risk = await jev.isRisky(`Press Enter after typing into "${el.name}"`, { app: el.bundleId });
+    approval = await guard(el, risk.p, T(`"${el.name}" alanında Enter'a basmak`, `press Enter in "${el.name}"`), el.bundleId);
+    await ax('key', 'return');
+  }
+  return { element: { name: el.name, role: el.role }, jev: { confidence: pct(el.pick.confidence), ms: el.pick.ms }, typed: text.length, method: res.method, approval, ...(await after(el.pid)) };
+}
+
+/** Presses a control by the accessibility path a read gave (expect: its name; a window that changed is not pressed). */
+export async function pressPath(elPath, { pid, expect = '' } = {}) {
+  notDuringDialog();
+  await ensureTrusted();
+  return ax('press', elPath, '--pid', pid, '--expect', expect);
+}
+
+/** Gives the keyboard focus to a control by the accessibility path a read gave. */
+export async function focusPath(elPath, { pid } = {}) {
+  notDuringDialog();
+  await ensureTrusted();
+  return ax('focus', elPath, '--pid', pid);
+}
+
+/**
+ * Keys and keyboard typing go to whatever app is in front. When the caller
+ * names an app, it must really be in front first; otherwise nothing is sent.
+ */
+async function ensureFront(app) {
+  if (!app) return frontmost();
+  const target = await appArgs(app);
+  let front = await frontmost();
+  for (let i = 0; i < 10 && String(front.pid) !== String(target[1]); i++) {
+    if (i === 0) await ax('activate', ...target).catch(() => {});
+    await sleep(150);
+    front = await frontmost();
+  }
+  if (String(front.pid) !== String(target[1])) {
+    const name = typeof app === 'number' ? (await apps()).find(a => a.pid === app)?.name || T('Uygulama', 'The app') : app;
+    throw new JevisError('NOT_FRONT', T(`${name} öne getirilemedi (önde: ${front.app}); hiçbir şey gönderilmedi. Ekranda cevap bekleyen bir sistem sorusu olabilir.`, `Couldn't bring ${name} to the front (in front: ${front.app}); nothing was sent. A system question may be waiting for an answer on the screen.`));
+  }
+  return front;
+}
+
+export async function key(combo, { app } = {}) {
+  notDuringDialog();
+  await ensureTrusted();
+  const normalized = combo.toLowerCase().replace(/\s+/g, '');
+  const front = await ensureFront(app);
+  if (DANGEROUS_KEYS.has(normalized)) {
+    const ok = await confirmAction(T(`${APP_NAME} "${front.app}" içinde ${combo} kısayoluna basmak istiyor (uygulama kapanabilir ya da veri silinebilir).\n\nİzin veriyor musun?`, `${APP_NAME} wants to press ${combo} in "${front.app}" (the app may quit or data may be deleted).\n\nDo you allow it?`));
+    if (!ok) throw new JevisError('DENIED', T(`Kullanıcı izin vermedi: ${combo}`, `The user didn't allow it: ${combo}`));
+  }
+  if (['return', 'enter'].includes(normalized)) await shellGuard(front.bundleId, T('Enter\'a basmak (yazılı komut çalışır)', 'press Enter (the typed command runs)'));
+  await ax('key', combo);
+  return { key: combo, ...(await after(front.pid)) };
+}
+
+/**
+ * Scrolls an app's front window: over its middle, or over a point (x, y) of the last desktop_screenshot
+ * (a side panel, a list). The pointer moves there first, so the scroll goes to that window and not to what was under the mouse.
+ */
+/** Where the wheel goes in a window: its middle, or with side 'left' / 'right' at 20% / 80% of its width (middle height). */
+export function scrollPoint(b, side) {
+  if (!b) return undefined;
+  const fx = side === 'left' ? 0.2 : side === 'right' ? 0.8 : 0.5;
+  return { x: Math.round(b.X + b.Width * fx), y: Math.round(b.Y + b.Height / 2) };
+}
+
+export async function scroll(direction = 'down', amount = 400, { app, x, y, side } = {}) {
+  notDuringDialog();
+  await ensureTrusted();
+  const px = Math.max(50, Math.min(5000, Math.round(Number(amount) || 400)));
+  const dy = direction === 'up' ? px : direction === 'down' ? -px : 0;
+  const dx = direction === 'left' ? px : direction === 'right' ? -px : 0;
+  let front, point;
+  if (x !== undefined && y !== undefined) {
+    const shot = loadState().shot;
+    if (!shot || Date.now() - shot.at > SHOT_MAX_AGE_MS) throw new JevisError('NO_SHOT', T('Bir noktada kaydırmak için önce desktop_screenshot al (ya da x, y vermeden pencerenin ortasında kaydır).', 'To scroll at a point, take a desktop_screenshot first (or scroll in the middle of the window by leaving out x, y).'));
+    front = await ensureFront(shot.pid);
+    let area = shot.area;
+    if (shot.windowId) {
+      if (front.windowId !== shot.windowId) throw new JevisError('STALE', otherWindow(shot.app));
+      area = { ...area, x: front.bounds.X, y: front.bounds.Y };
+    }
+    point = { x: Math.round(area.x + (Number(x) * area.w) / shot.image.w), y: Math.round(area.y + (Number(y) * area.h) / shot.image.h) };
+  } else {
+    front = await ensureFront(app);
+    point = scrollPoint(front.bounds, side);
+  }
+  await ax('scroll', dy, dx, ...(point ? ['--at', `${point.x},${point.y}`] : []));
+  await sleep(200);
+  return { scrolled: direction, pixels: px, point, ...(await after(front.pid)) };
+}
+
+export async function activate(app) {
+  await ax('activate', ...(await appArgs(app)));
+  await sleep(250);
+  return frontmost();
+}
+
+/** Names of the apps installed on this Mac ("Calculator", "Spotify", "Visual Studio Code"…). */
+export function installedApps() {
+  const dirs = ['/Applications', '/Applications/Utilities', '/System/Applications', '/System/Applications/Utilities', path.join(os.homedir(), 'Applications')];
+  const names = dirs.flatMap(d => { try { return fs.readdirSync(d).filter(f => f.endsWith('.app')).map(f => f.slice(0, -4)); } catch { return []; } });
+  return [...new Set(names)].sort();
+}
+
+/**
+ * Opens an app by name, English or Turkish ("Hesap Makinesi" → Calculator),
+ * optionally with a file or folder ("Visual Studio Code" + ~/Desktop/jev).
+ */
+export async function openApp(name, target) {
+  const extra = target ? [target.startsWith('~/') ? path.join(os.homedir(), target.slice(2)) : target] : [];
+  let opened = name;
+  try {
+    await execFileAsync('open', ['-a', name, ...extra]);
+  } catch {
+    const installed = installedApps();
+    const pick = await jev.pickOption('application to open', name, installed);
+    if (pick.index === null || !jev.isConfident(pick)) throw new JevisError('NO_APP', T(`"${name}" adında bir uygulama bulunamadı.`, `No app called "${name}" was found.`));
+    opened = installed[pick.index];
+    await execFileAsync('open', ['-a', opened, ...extra]);
+  }
+  // Wait until that app is really in front ("Hesap Makinesi" is com.apple.calculator).
+  const wanted = [name, opened].map(n => n.toLowerCase().replace(/\.app$/, ''));
+  const isIt = f => wanted.some(w => f.app?.toLowerCase() === w || f.bundleId?.toLowerCase().endsWith(`.${w.replace(/\s+/g, '')}`));
+  for (let i = 0; i < 25; i++) {
+    await sleep(200);
+    const f = await frontmost().catch(() => null);
+    if (f && isIt(f)) return lookingNow() ? { ...f, ...(await lookNow(f)) } : f;
+    if (i === 10) await ax('activate', '--app', opened).catch(() => {});
+  }
+  const f = await frontmost();
+  return lookingNow() ? { ...f, ...(await lookNow(f)) } : f;
+}
+
+/**
+ * Asks the app to quit without waiting for it: an app with unsaved work shows
+ * a "save changes?" dialog, which the caller then handles like any window.
+ */
+export async function quitApp(name) {
+  const [, pid] = await appArgs(name);
+  const target = (await apps()).find(a => a.pid === pid);
+  await execFileAsync('osascript', ['-e', 'on run argv', '-e', 'ignoring application responses', '-e', 'tell application id (item 1 of argv) to quit', '-e', 'end ignoring', '-e', 'end run', target.bundleId], { timeout: 10000 });
+  for (let i = 0; i < 15; i++) {
+    await sleep(200);
+    if (!(await apps()).some(a => a.pid === pid)) return { quit: target.name };
+  }
+  return { quit: null, stillOpen: target.name, note: T(`${target.name} kapanmadı; muhtemelen "kaydedilsin mi?" sorusu açık. desktop_read ile bakıp cevapla.`, `${target.name} didn't quit; a "save changes?" question is probably open. Look with desktop_read and answer it.`) };
+}
+
+/**
+ * JPEG of the front window (or the whole screen), resized for an LLM. Where
+ * the picture lies on screen is saved, so clickAt() can take its pixels.
+ */
+// Tests answer for screencapture and sips (cmd, args → { stdout }), so no picture of the real screen is taken.
+let fakeCapture = null;
+export function useFakeCapture(fn) { fakeCapture = fn; }
+const captureRun = (cmd, args) => (fakeCapture ? Promise.resolve(fakeCapture(cmd, args)) : execFileAsync(cmd, args));
+
+// remember: false (the pilot's first-turn picture, core/screen.js › createSight): the picture's place is not saved
+// as the last screenshot; it comes back as `mapping` and is saved (rememberShot) only if the picture is really used.
+export async function screenshot({ app, fullScreen = false, max = 1400, remember = true } = {}) {
+  if (app) await activate(app);
+  const f = await frontmost();
+  const whole = fullScreen || !f.windowId;
+  const file = path.join(homeDir('shots'), `desktop-${new Date().toISOString().replace(/[:.]/g, '-')}.jpg`);
+  try {
+    await captureRun('screencapture', ['-x', '-o', '-t', 'jpg', ...(whole ? [] : ['-l', String(f.windowId)]), file]);
+  } catch (err) {
+    const { screenRecording } = await ax('trusted').catch(() => ({}));
+    if (screenRecording === false) {
+      throw new JevisError('NO_PERMISSION', T(`Ekran Kaydı izni yok. Sistem Ayarları › Gizlilik ve Güvenlik › Ekran ve Sistem Sesi Kaydı bölümünde ${APP_NAME} uygulamasını (ya da onu çalıştıran Terminal / VS Code'u) aç, sonra kapatıp yeniden aç.`, `No Screen Recording permission. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on ${APP_NAME} (or the Terminal / VS Code that runs it), then quit it and open it again.`));
+    }
+    throw err;
+  }
+  await captureRun('sips', ['-Z', String(Math.round(max) || 1400), file]).catch(() => {});
+  const { stdout } = await captureRun('sips', ['-g', 'pixelWidth', '-g', 'pixelHeight', file]);
+  const image = { w: Number(stdout.match(/pixelWidth: (\d+)/)?.[1]), h: Number(stdout.match(/pixelHeight: (\d+)/)?.[1]) };
+  const area = whole ? await ax('screen') : { x: f.bounds.X, y: f.bounds.Y, w: f.bounds.Width, h: f.bounds.Height };
+  const mapping = { at: Date.now(), app: f.app, pid: f.pid, windowId: whole ? null : f.windowId, area, image };
+  if (remember) saveState({ shot: mapping });
+  return { path: file, base64: fs.readFileSync(file).toString('base64'), mimeType: 'image/jpeg', app: f.app, window: f.window, width: image.w, height: image.h, ...(remember ? {} : { mapping }) };
+}
+
+/** A picture taken with remember: false is used after all: its pixels become the last screenshot's (desktop_click_at). */
+export function rememberShot(mapping) {
+  if (mapping?.image?.w && mapping.area) saveState({ shot: mapping });
+}
+
+const SHOT_MAX_AGE_MS = 5 * 60 * 1000;
+const noShot = () => T('Önce desktop_screenshot al; x ve y o görüntünün piksel koordinatları olmalı.', 'Take a desktop_screenshot first; x and y must be pixels of that image.');
+const otherWindow = app => T(`${app} içinde önde başka bir pencere var; yeni bir desktop_screenshot al.`, `Another window of ${app} is in front; take a new desktop_screenshot.`);
+
+/** A point of the last desktop_screenshot (its pixels) → global screen points. */
+export function shotToScreen(x, y) {
+  const shot = loadState().shot;
+  if (!shot || Date.now() - shot.at > SHOT_MAX_AGE_MS) throw new JevisError('NO_SHOT', noShot());
+  if (!(x >= 0 && y >= 0 && x <= shot.image.w && y <= shot.image.h)) throw new JevisError('BAD_ARGS', T(`Nokta görüntünün dışında (görüntü ${shot.image.w}×${shot.image.h}).`, `The point is outside the image (image ${shot.image.w}×${shot.image.h}).`));
+  const area = shot.area;
+  return { x: Math.round(area.x + (x * area.w) / shot.image.w), y: Math.round(area.y + (y * area.h) / shot.image.h) };
+}
+
+/** The window under a screen point (global points), skipping Handry's own layers (the pen, the drawings, the bar). */
+export async function windowAt(x, y) {
+  return ax('under', Math.round(x), Math.round(y), '--skip', APP_NAME);
+}
+
+/**
+ * Where the mouse pointer is and what is under it, read only (the helper's cursor, under, hitin; nothing moves):
+ * { x, y, window: { app, title, pid } | null, control: { role, name, value } | null }. Each question waits at most
+ * stepMs; Handry's own layers are skipped.
+ */
+export async function pointer({ stepMs = 150 } = {}) {
+  const c = await axWithin(stepMs, 'cursor');
+  if (!Number.isFinite(c?.x) || !Number.isFinite(c?.y)) return null;
+  const x = Math.round(c.x), y = Math.round(c.y);
+  const win = await axWithin(stepMs, 'under', x, y, '--skip', APP_NAME).catch(() => null);
+  if (!win?.found) return { x, y, window: null, control: null };
+  const ctl = win.pid ? await axWithin(stepMs, 'hitin', x, y, '--pid', win.pid).catch(() => null) : null;
+  return {
+    x, y,
+    window: { app: win.app || '', title: win.title || '', pid: win.pid || null },
+    control: ctl?.found ? { role: ctl.role || '', subrole: ctl.subrole || '', name: ctl.name || '', value: ctl.value || '' } : null
+  };
+}
+
+/** The control of app `pid` at a screen point, asked of that app only (a layer on top doesn't get in the way). */
+export async function controlAt(x, y, pid) {
+  await ensureTrusted();
+  return ax('hitin', Math.round(x), Math.round(y), '--pid', pid);
+}
+
+/**
+ * What is around a screen point, for the eyes: the window under it (Handry's own layers skipped), the topmost window
+ * there, what is exactly at the point and the clickable controls within `radius` points (hit-tested around the
+ * point, never the whole tree; each question to the app waits at most 0.2 s). Killed after timeoutMs. pid: ask that
+ * app whatever window is on top there (tests, with the app in the background).
+ */
+export async function near(x, y, { radius = 120, budget = 0.35, timeoutMs = 1500, pid } = {}) {
+  return axWithin(timeoutMs, 'near', Math.round(x), Math.round(y), '--radius', Math.round(radius), '--budget', budget, '--skip', APP_NAME, ...(pid ? ['--pid', pid] : []));
+}
+
+/**
+ * Presses the control of app `pid` at a screen point (what the eyes picked): the same risk check and confirmation
+ * as any desktop click, then its accessibility press (a click at its middle if it has none, unless pressOnly).
+ */
+export async function pressAt({ x, y, pid, app = '', name = '', role = '', frame } = {}, { pressOnly = process.env.JEVIS_TEST_PRESS_ONLY === '1' } = {}) {
+  notDuringDialog();
+  await ensureTrusted();
+  if (!pid) throw new JevisError('BAD_ARGS', T('Hangi uygulamanın düğmesi olduğu bilinmiyor.', "Which app's control it is isn't known."));
+  const what = `${role}${name ? ` "${name}"` : ''}`.trim() || T(`(${x}, ${y}) noktası`, `the point (${x}, ${y})`);
+  const risk = await jev.isRisky(`Click on: ${what}`, { app });
+  const approval = await guard({ name, role, frame }, risk.p, T(`${app} içinde şuna basmak: ${what}`, `press in ${app}: ${what}`), app);
+  const expect = String(name).replace(/…$/, '').slice(0, 40);
+  const r = await ax('pressat', Math.round(x), Math.round(y), '--pid', pid, ...(expect ? ['--expect', expect] : []), ...(pressOnly ? ['--press-only'] : []));
+  return { ...r, approval, ...(await after(pid)) };
+}
+
+/** A PNG of a rect of the screen (global points) at the display's pixels; without: an app left out (by name). */
+export async function capture(rect, file, { without } = {}) {
+  try {
+    return await ax('capture', rect.x, rect.y, rect.w, rect.h, '--out', file, ...(without ? ['--without', without] : []));
+  } catch (err) {
+    if (err.code === 'CAPTURE') {
+      const { screenRecording } = await ax('trusted').catch(() => ({}));
+      if (screenRecording === false) throw new JevisError('NO_PERMISSION', T(`Ekran Kaydı izni yok. Sistem Ayarları › Gizlilik ve Güvenlik › Ekran ve Sistem Sesi Kaydı bölümünde ${APP_NAME} uygulamasını (ya da onu çalıştıran Terminal / VS Code'u) aç.`, `No Screen Recording permission. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on ${APP_NAME} (or the Terminal / VS Code that runs it).`));
+    }
+    throw err;
+  }
+}
+
+/** Where a control of an app's window is on the screen (for screen_draw); the app comes to the front first. */
+export async function frameOf(target, { app } = {}) {
+  await ensureTrusted();
+  if (app) await activate(app);
+  const el = await resolve(target, 'click', { app });
+  if (!el.frame?.w) throw new JevisError('NO_FRAME', T(`"${el.name}" öğesinin ekrandaki yeri bilinmiyor (kapalı bir menüdeki öğe olabilir).`, `Where "${el.name}" is on the screen isn't known (it may be an item of a closed menu).`));
+  return { rect: el.frame, name: el.name, app: (await frontmost().catch(() => ({}))).app };
+}
+
+function lastShot() {
+  const shot = loadState().shot;
+  if (!shot || Date.now() - shot.at > SHOT_MAX_AGE_MS) throw new JevisError('NO_SHOT', noShot());
+  return shot;
+}
+
+function inImage(shot, x, y) {
+  if (!(x >= 0 && y >= 0 && x <= shot.image.w && y <= shot.image.h)) throw new JevisError('BAD_ARGS', T(`Nokta görüntünün dışında (görüntü ${shot.image.w}×${shot.image.h} piksel).`, `The point is outside the image (image ${shot.image.w}×${shot.image.h} pixels).`));
+}
+
+/** Where the last screenshot's pixels lie on the screen now. A window's pixels: that window must be in front, the same size. */
+async function shotArea(shot) {
+  if (!shot.windowId) return shot.area;
+  const front = await ensureFront(shot.pid);
+  if (front.windowId !== shot.windowId) throw new JevisError('STALE', otherWindow(shot.app));
+  const b = front.bounds;
+  if (Math.abs(b.Width - shot.area.w) > 2 || Math.abs(b.Height - shot.area.h) > 2) throw new JevisError('STALE', T('Pencerenin boyutu değişti; yeni bir desktop_screenshot al.', 'The window changed size; take a new desktop_screenshot.'));
+  return { ...shot.area, x: b.X, y: b.Y };
+}
+
+const shotPoint = (shot, area, x, y) => ({ x: Math.round(area.x + (x * area.w) / shot.image.w), y: Math.round(area.y + (y * area.h) / shot.image.h) });
+
+/**
+ * Clicks a point of the last screenshot (x, y in its pixels), for things the
+ * accessibility tree doesn't show (canvas, games, custom-drawn apps).
+ * `description` says what is there; it goes through the same risk check as
+ * any click, together with what the Mac reports under that point.
+ */
+export async function clickAt(x, y, { description = '', double = false, right = false } = {}) {
+  notDuringDialog();
+  await ensureTrusted();
+  const shot = lastShot();
+  inImage(shot, x, y);
+  const area = await shotArea(shot);
+  const point = shotPoint(shot, area, x, y);
+  return clickPoint(point, { pid: shot.pid, app: shot.app, description, double, right, windowed: Boolean(shot.windowId) });
+}
+
+/**
+ * Clicks a screen point (global points) of app pid's window: what the Mac reports under it and the description go
+ * through the risk check and the confirmation; windowed: the app comes to the front and the helper checks right
+ * before clicking that the window under the point is still its own. desktop_click_at and seen texts both come here.
+ */
+async function clickPoint(point, { pid, app, description = '', name = '', frame, riskP, double = false, right = false, windowed = true } = {}) {
+  const hit = await ax('hit', point.x, point.y).catch(() => ({ found: false }));
+  const what = [description, hit.found && hit.name ? `${hit.role} "${hit.name}"` : ''].filter(Boolean).join(' — ') || T(`(${point.x}, ${point.y}) noktası`, `the point (${point.x}, ${point.y})`);
+  const risk = riskP ?? (await jev.isRisky(`${right ? 'Right-click' : double ? 'Double-click' : 'Click'} on: ${what}`, { app })).p;
+  const approval = await guard({ name: name || `${description} ${hit.name || ''}`, role: hit.role || '', ...(frame ? { frame } : {}) }, risk, T(`${app} içinde şuraya tıklamak: ${what}`, `click in ${app} on: ${what}`), app);
+  // The helper checks again right before clicking that the window is still the one under the point.
+  if (windowed) await ensureFront(pid);
+  await ax('click', point.x, point.y, ...(windowed ? ['--pid', pid] : []), ...(double ? ['--double'] : []), ...(right ? ['--right'] : []));
+  return { point, hit: hit.found ? { role: hit.role, name: hit.name } : null, approval, ...(await after(pid)) };
+}
+
+const DRAG_MODS = { alt: 'alt', option: 'alt', opt: 'alt', '⌥': 'alt', cmd: 'cmd', command: 'cmd', '⌘': 'cmd', shift: 'shift', '⇧': 'shift', ctrl: 'ctrl', control: 'ctrl', '⌃': 'ctrl' };
+const TRASH = /trash|çöp|cop sepeti/i;
+
+/**
+ * Drags with the left button and drops. from / to: { x, y } in pixels of the last desktop_screenshot (mapped like
+ * clickAt), or { target } / { id: '#d12' }: a control of the app's window (the centre of its frame). via: screenshot
+ * pixels to pass on the way (at most 8). The app comes to the front first. Asks first when the drop goes onto the
+ * Trash (the target's name, or what the Mac reports under the end point) or into another app than the one the
+ * drag starts in (known only when an end is named; with pixels alone nothing is guessed).
+ * human_mode only changes how the pointer reaches the start; the drag itself always takes the plain eased path.
+ */
+export async function drag({ from, to, app, via = [], holdMs, pauseMs, modifiers = [], slow = false } = {}) {
+  notDuringDialog();
+  await ensureTrusted();
+  const mods = [...new Set((modifiers || []).map(m => {
+    const k = DRAG_MODS[String(m).toLowerCase().trim()];
+    if (!k) throw new JevisError('BAD_ARGS', T(`Bilinmeyen tuş: ${m} (alt, cmd, shift, ctrl).`, `Unknown key: ${m} (alt, cmd, shift, ctrl).`));
+    return k;
+  }))];
+  const waypoints = (via || []).map(p => (Array.isArray(p) ? { x: Number(p[0]), y: Number(p[1]) } : { x: Number(p?.x), y: Number(p?.y) }));
+  if (waypoints.length > 8) throw new JevisError('BAD_ARGS', T(`En çok 8 ara nokta verilebilir (${waypoints.length} verildi).`, `At most 8 waypoints (${waypoints.length} given).`));
+
+  const named = end => end && (end.target || end.id) ? String(end.target || end.id).trim() : '';
+  const pixels = end => end && Number.isFinite(Number(end.x)) && Number.isFinite(Number(end.y));
+  for (const [end, label] of [[from, 'from'], [to, 'to']]) {
+    if (!named(end) && !pixels(end)) throw new JevisError('BAD_ARGS', T(`"${label}" eksik: bir ad (ya da #dN) ya da son ekran görüntüsünün x, y pikselleri ver.`, `"${label}" is missing: give a name (or #dN) or x, y pixels of the last screenshot.`));
+  }
+
+  // The screenshot (when pixels are used): its window comes to the front and must still be the same.
+  let shot = null, area = null;
+  if (!named(from) || !named(to) || waypoints.length) {
+    shot = lastShot();
+    for (const p of [from, to, ...waypoints]) if (!named(p)) inImage(shot, Number(p.x), Number(p.y));
+    area = await shotArea(shot);
+  }
+  const ends = {};
+  for (const [key, end] of [['from', from], ['to', to]]) {
+    const name = named(end);
+    if (name) {
+      const el = await resolve(name, 'click', { app });
+      if (!el.frame?.w) throw new JevisError('NO_FRAME', T(`"${el.name}" öğesinin ekrandaki yeri bilinmiyor; desktop_screenshot alıp pikselle sürükle.`, `Where "${el.name}" is on the screen isn't known; take a desktop_screenshot and drag by pixels.`));
+      ends[key] = { point: { x: Math.round(el.frame.x + el.frame.w / 2), y: Math.round(el.frame.y + el.frame.h / 2) }, name: el.name, pid: el.pid, named: true };
+    } else {
+      ends[key] = { point: shotPoint(shot, area, Number(end.x), Number(end.y)), name: '', pid: shot.windowId ? shot.pid : null, named: false };
+    }
+  }
+  const viaPoints = waypoints.map(p => shotPoint(shot, area, p.x, p.y));
+
+  // What is under each end (one quick look each): the Dock's Trash, another app.
+  for (const end of [ends.from, ends.to]) {
+    const hit = await ax('hit', end.point.x, end.point.y).catch(() => ({ found: false }));
+    if (hit.found) { end.hit = hit; if (!end.name) end.name = hit.name || ''; }
+  }
+  const pidOf = end => (end.hit?.found ? end.hit.pid : end.pid);
+  const appOf = end => end.hit?.app || '';
+  const describe = end => end.name ? `"${end.name}"` : T(`(${end.point.x}, ${end.point.y}) noktası`, `the point (${end.point.x}, ${end.point.y})`);
+  const action = T(`${describe(ends.from)} öğesini ${describe(ends.to)} üstüne sürükleyip bırakmak`, `drag ${describe(ends.from)} and drop it on ${describe(ends.to)}`);
+  const reasons = [];
+  if (TRASH.test(`${ends.to.named ? ends.to.name : ''} ${ends.to.hit?.name || ''}`)) reasons.push(T('Çöp Sepeti\'ne bırakılan silinir', 'what is dropped on the Trash is deleted'));
+  const a = pidOf(ends.from), b = pidOf(ends.to);
+  if ((ends.from.named || ends.to.named) && a && b && String(a) !== String(b)) {
+    reasons.push(T(`başka bir uygulamaya (${appOf(ends.to) || '?'}) bırakılıyor; posta ya da sohbet uygulamasına bırakılan gönderilebilir`, `it is dropped into another app (${appOf(ends.to) || '?'}); what is dropped into a mail or chat app can be sent`));
+  }
+  let approval = null;
+  if (reasons.length) {
+    const why = reasons.join('; ');
+    const ok = await confirmAction(T(`${APP_NAME} şunu yapmak istiyor:\n\n${action}\n\nNeden soruluyor: ${why}\n\nİzin veriyor musun?`, `${APP_NAME} wants to do this:\n\n${action}\n\nWhy you're asked: ${why}\n\nDo you allow it?`));
+    if (!ok) throw new JevisError('DENIED', T(`Kullanıcı izin vermedi: ${action}`, `The user didn't allow it: ${action}`));
+    approval = { reason: why };
+  }
+
+  // The app the drag starts in comes to the front; the helper checks again right before that it owns the start point.
+  const startPid = ends.from.named ? ends.from.pid : shot?.windowId ? shot.pid : null;
+  if (startPid) await ensureFront(Number(startPid) || startPid);
+  const r = await axWithin(30000, 'drag', ends.from.point.x, ends.from.point.y, ends.to.point.x, ends.to.point.y,
+    ...(viaPoints.length ? ['--via', viaPoints.map(p => `${p.x},${p.y}`).join(';')] : []),
+    ...(holdMs !== undefined ? ['--hold', Math.round(holdMs)] : []),
+    ...(pauseMs !== undefined ? ['--pause', Math.round(pauseMs)] : []),
+    ...(mods.length ? ['--mods', mods.join(',')] : []),
+    ...(slow ? ['--slow'] : []),
+    ...(startPid ? ['--pid', startPid] : []));
+  return {
+    dragged: { from: { ...ends.from.point, name: ends.from.name }, to: { ...ends.to.point, name: ends.to.name }, via: viaPoints, modifiers: mods, steps: r.steps, ms: r.totalMs },
+    approval,
+    ...(await after(startPid || pidOf(ends.from)))
+  };
+}
+
+/** An app's windows: [{ index, title, focused, minimized, x, y, w, h }] (tiny helper windows left out). */
+export async function windows(app) {
+  await ensureTrusted();
+  const r = await ax('windows', ...(await appArgs(app)));
+  const shown = r.windows.filter(w => w.w >= 120 && w.h >= 80);
+  // the accessibility tree only has the desktops on screen; the app's windows on the others come from allwindows
+  const all = await ax('allwindows', '--pid', r.pid).then(x => x.windows, () => []);
+  const elsewhere = [...new Set(all.filter(w => !w.onScreen && w.title && !shown.some(s => s.title === w.title)).map(w => w.title))];
+  return { app: r.app, pid: r.pid, windows: shown, elsewhere };
+}
+
+// ---------------------------------------------------------------------------
+// Desktops (Spaces: what a three-finger swipe moves between). macOS has no public
+// way to jump to a desktop, so Handry does what a hand would: puts the pointer on
+// the display and presses Mission Control's ^← / ^→ (on by default; they move the
+// desktops of the display under the pointer). com.apple.spaces lists each
+// display's desktops; which one is shown comes from the desktop picture the Dock
+// shows ("Wallpaper-<uuid of that desktop>"), which also tells two empty desktops
+// apart. The accessibility tree only shows the shown desktop; allwindows shows all.
+// ---------------------------------------------------------------------------
+
+const spaceLog = (...a) => { if (process.env.JEVIS_DEBUG_SPACES) console.error('[spaces]', ...a); };
+
+function readSpacesConfig() {
+  const xml = execFileSync('defaults', ['export', 'com.apple.spaces', '-']);
+  return JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', '-'], { input: xml }).toString());
+}
+
+/**
+ * Each active display (main first) with its desktops and the one shown:
+ * [{ display, main, bounds, spaces: [{ uuid, fullscreen }], current }] (current counts from 1; null while a
+ * full-screen app is shown and it can't be told which).
+ */
+export async function spaces() {
+  const [{ displays }, { wallpapers }] = await Promise.all([ax('displays'), ax('wallpapers')]);
+  const monitors = readSpacesConfig().SpacesDisplayConfiguration?.['Management Data']?.Monitors || [];
+  const inside = (p, d) => p.x >= d.x && p.x < d.x + d.w && p.y >= d.y && p.y < d.y + d.h;
+  return displays.map((d, i) => {
+    // one shared set of desktops for all displays shows up as "Main"
+    // a display's entry can be left empty after displays change: take the one that lists desktops
+    const has = x => x?.Spaces?.length;
+    const mine = monitors.find(x => x['Display Identifier'] === d.uuid);
+    const main = d.main ? monitors.find(x => x['Display Identifier'] === 'Main') : null;
+    const m = [mine, main].find(has) || mine || main;
+    const list = (m?.Spaces || []).map(sp => ({ uuid: sp.uuid, fullscreen: sp.type === 4 }));
+    const shown = wallpapers.find(w => inside(w, d) && list.some(sp => sp.uuid === w.uuid));
+    let current = shown ? list.findIndex(sp => sp.uuid === shown.uuid) + 1 : null;
+    // no desktop picture: a full-screen app is shown; with only one of those, it is that one
+    const full = list.map((sp, n) => (sp.fullscreen ? n + 1 : null)).filter(Boolean);
+    if (!current && full.length === 1) current = full[0];
+    return { display: i + 1, main: d.main, bounds: { x: d.x, y: d.y, w: d.w, h: d.h }, spaces: list, current };
+  }).filter(d => d.spaces.length);
+}
+
+/** Which desktop a display shows now (uuid, or '' while a full-screen app is shown). */
+async function shownOn(display) {
+  const { wallpapers } = await ax('wallpapers');
+  const b = display.bounds;
+  return wallpapers.find(w => w.x >= b.x && w.x < b.x + b.w && w.y >= b.y && w.y < b.y + b.h)?.uuid || '';
+}
+
+/**
+ * One ^← / ^→ on the display under the pointer. Waits for the desktop picture to change, then for the slide to
+ * end: a key pressed while it still slides is ignored by macOS. A press that didn't take is tried once more.
+ */
+async function stepSpace(direction, display) {
+  const t0 = Date.now();
+  const before = await shownOn(display);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await ax('key', direction === 'left' ? 'ctrl+left' : 'ctrl+right');
+    const pressed = Date.now();
+    while (Date.now() - pressed < 2000) {
+      await sleep(150);
+      if ((await shownOn(display)) !== before) {
+        await sleep(650);
+        spaceLog(direction, 'moved', Date.now() - t0, 'ms', attempt ? '(second press)' : '');
+        return true;
+      }
+    }
+  }
+  spaceLog(direction, 'no move', Date.now() - t0, 'ms');
+  return false;
+}
+
+const center = d => [Math.round(d.bounds.x + d.bounds.w / 2), Math.round(d.bounds.y + d.bounds.h / 2)];
+
+/**
+ * Moves a display's desktops (default: the main display): direction 'left' | 'right' (steps), or to: a desktop
+ * number. The pointer goes to that display for the keys and comes back after.
+ */
+export async function switchSpace({ direction = 'right', steps = 1, to, display } = {}) {
+  notDuringDialog();
+  await ensureTrusted();
+  const layout = await spaces();
+  const d = (display && layout.find(x => x.display === Number(display))) || layout.find(x => x.main) || layout[0];
+  if (!d) throw new JevisError('NO_SPACES', T('Masaüstü bilgisi okunamadı.', "Couldn't read the desktops (Spaces)."));
+  const from = d.current;
+  let plan;
+  if (to) {
+    const target = Math.min(Math.max(1, Math.round(Number(to))), d.spaces.length);
+    if (!from) throw new JevisError('NO_SPACES', T('Şu an hangi masaüstünün gösterildiği anlaşılamadı (tam ekran uygulama açık olabilir); sağ/sol ile geç.', "Couldn't tell which desktop is shown now (a full-screen app may be open); move right/left instead."));
+    plan = { dir: target > from ? 'right' : 'left', n: Math.abs(target - from) };
+  } else plan = { dir: direction, n: Math.min(Math.max(1, Number(steps) || 1), 16) };
+  const was = await ax('cursor');
+  let moved = 0;
+  try {
+    await ax('glide', ...center(d));
+    await sleep(250); // the display under the pointer becomes the one the keys move
+    for (let i = 0; i < plan.n; i++) {
+      if (!(await stepSpace(plan.dir, d))) break;
+      moved++;
+    }
+  } finally {
+    if (was?.x !== undefined) await ax('glide', Math.round(was.x), Math.round(was.y)).catch(() => {});
+  }
+  await sleep(250); // focus follows the slide a little later
+  const now = (await spaces()).find(x => x.display === d.display);
+  return { display: d.display, main: d.main, count: d.spaces.length, from, to: now?.current ?? null, moved, fullscreen: Boolean(now?.current && now.spaces[now.current - 1]?.fullscreen), front: await frontmost().catch(() => null) };
+}
+
+/** Windows of the app (pid) on other desktops whose title has `wanted`. */
+async function windowsElsewhere(pid, wanted) {
+  const { windows: all } = await ax('allwindows', '--pid', pid);
+  return all.filter(w => !w.onScreen && w.title.toLocaleLowerCase('tr').includes(wanted));
+}
+
+/**
+ * Visits each display's other desktops until the window shows up there. If it isn't found anywhere, each
+ * display goes back to the desktop it showed. The pointer goes back too.
+ */
+async function walkToWindow(pid, wanted, away = []) {
+  // the accessibility tree catches up with the shown desktop a moment after the picture: look for a while
+  const here = async () => {
+    for (let i = 0; i < 6; i++) {
+      const win = (await ax('windows', '--pid', pid)).windows.find(w => w.title.toLocaleLowerCase('tr').includes(wanted));
+      if (win) return win;
+      await sleep(250);
+    }
+    return null;
+  };
+  const was = await ax('cursor');
+  try {
+    // the display a hidden window sits on is known from where it is: that one first, the others after
+    const layout = (await spaces()).filter(x => x.spaces.length > 1);
+    const holds = d => away.some(w => w.x + w.w / 2 >= d.bounds.x && w.x + w.w / 2 < d.bounds.x + d.bounds.w && w.y + 20 >= d.bounds.y && w.y + 20 < d.bounds.y + d.bounds.h);
+    for (const d of [...layout.filter(holds), ...layout.filter(x => !holds(x))]) {
+      const home = d.current;
+      await ax('glide', ...center(d));
+      await sleep(250);
+      // from where it is: everything to the left, then everything to the right
+      let at = home || 1;
+      const order = [...Array(d.spaces.length).keys()].map(i => i + 1).filter(n => n !== home);
+      for (const n of [...order.filter(n => n < at).reverse(), ...order.filter(n => n > at)]) {
+        while (at !== n) {
+          const dir = n > at ? 'right' : 'left';
+          if (!(await stepSpace(dir, d))) break;
+          at += dir === 'right' ? 1 : -1;
+        }
+        if (at !== n) continue;
+        const win = await here();
+        spaceLog('display', d.display, 'desktop', n, 'window here:', Boolean(win));
+        if (win) return win;
+      }
+      // not on this display: back to the desktop it showed
+      while (home && at !== home) {
+        const dir = home > at ? 'right' : 'left';
+        if (!(await stepSpace(dir, d))) break;
+        at += dir === 'right' ? 1 : -1;
+      }
+    }
+    return null;
+  } finally {
+    if (was?.x !== undefined) await ax('glide', Math.round(was.x), Math.round(was.y)).catch(() => {});
+  }
+}
+
+/** Brings one window of an app to the front: its number from windows(), or words from its title. A window on another desktop is gone to. */
+export async function focusWindow(app, which) {
+  notDuringDialog();
+  const { app: name, pid, windows: list } = await windows(app);
+  const wanted = clean(which).toLocaleLowerCase('tr');
+  let win = /^\d+$/.test(wanted) ? list.find(w => w.index === Number(wanted)) : null;
+  if (!win) {
+    const matches = list.filter(w => w.title.toLocaleLowerCase('tr').includes(wanted));
+    if (matches.length === 1) win = matches[0];
+  }
+  // Not on this desktop, but open on another one (what a three-finger swipe would find): go there.
+  const away = !win && wanted && !/^\d+$/.test(wanted) ? await windowsElsewhere(pid, wanted) : [];
+  if (away.length) {
+    win = await walkToWindow(pid, wanted, away);
+    if (!win) throw new JevisError('NOT_FOUND', T(`"${which}" penceresi ekranda değil ve masaüstlerinin hiçbirinde bulunamadı: gizlenmiş ya da kapatılmış olabilir (masaüstleri gezildi, geri dönüldü).`, `The "${which}" window isn't on the screen and wasn't found on any desktop: it may be hidden or closed (went through the desktops and came back).`));
+  }
+  if (!list.length && !win) throw new JevisError('NOT_FOUND', T(`${name} uygulamasının açık penceresi yok.`, `${name} has no open window.`));
+  if (!win) {
+    const untitled = T('(başlıksız)', '(untitled)');
+    const pick = await jev.pickOption(`window of ${name}`, which, list.map(w => w.title || untitled));
+    if (pick.index === null || !jev.isConfident(pick)) {
+      const shown = list.map(w => `${w.index}. ${w.title || untitled}`).join(' | ');
+      throw new JevisError('NOT_FOUND', T(`"${which}" diye bir ${name} penceresi bulunamadı. Pencereler: ${shown}`, `No ${name} window called "${which}" was found. Windows: ${shown}`));
+    }
+    win = list[pick.index];
+  }
+  await ax('raise', win.index, '--pid', pid);
+  for (let i = 0; i < 10; i++) {
+    await sleep(150);
+    const f = await frontmost().catch(() => ({}));
+    if (f.pid === pid && f.window === win.title) break;
+  }
+  return { raised: win.title || T(`${win.index}. pencere`, `window ${win.index}`), ...(await after(pid)) };
+}
+
+/**
+ * Waits until words show up in an app's front window (a control, a text or
+ * the title), or with gone: true until they are no longer there.
+ */
+export async function waitFor(words, { app, seconds = 10, gone = false } = {}) {
+  await ensureTrusted();
+  const wanted = clean(words).toLocaleLowerCase('tr');
+  const limit = Math.min(Math.max(Number(seconds) || 10, 1), 120) * 1000;
+  const started = Date.now();
+  let r = null;
+  for (;;) {
+    r = await read({ app });
+    const seen = [r.window, ...r.texts, ...r.elements.flatMap(e => [e.name, e.value, e.ctx])]
+      .find(t => t !== undefined && t !== null && String(t).toLocaleLowerCase('tr').includes(wanted));
+    if (gone ? !seen : seen) return { waited: Date.now() - started, found: gone ? null : clean(seen).slice(0, 120), gone, app: r.app, window: r.window };
+    if (Date.now() - started > limit) break;
+    if (isStopped()) throw new JevisError('STOPPED', T('Kullanıcı acil durdurma yaptı.', 'The user pressed the emergency stop.'));
+    await sleep(500);
+  }
+  const where = `${r.app}${r.window ? ` — ${r.window}` : ''}`;
+  throw new JevisError('TIMEOUT', T(`${Math.round(limit / 1000)} sn beklendi; "${words}" ${gone ? 'hâlâ duruyor' : 'görünmedi'} (${where}).`, `Waited ${Math.round(limit / 1000)} s; "${words}" ${gone ? 'is still there' : "didn't show up"} (${where}).`));
+}
+
+// ---------------------------------------------------------------------------
+// Waiting for the picture to change (desktop_wait change: true): the other player's move, a page that finishes, a
+// render that ends. The helper's `sig` keeps one process open and gives a small grey picture of the window (or of a
+// region of it) every POLL_MS (~40 ms each, in memory, nothing written); here they are compared with the picture
+// from the start. Without it the model waited for a text that never comes ("zzzz", 33 times, 112 s in one game).
+// ---------------------------------------------------------------------------
+
+const CHANGE_POLL_MS = 150;
+const CELL_DIFF = 10; // grey levels (of 255) a cell must move by: a blinking caret moves its cell by ~3
+const START_SETTLE_MAX_MS = 1500;
+
+/** Cells that differ between two signatures: [index…], or null when they can't be compared (another size). */
+export function sigDiff(a, b) {
+  if (!a || !b || a.gw !== b.gw || a.gh !== b.gh || a.cells?.length !== b.cells?.length) return null;
+  const out = [];
+  for (let i = 0; i < a.cells.length; i += 2) {
+    if (Math.abs(parseInt(a.cells.slice(i, i + 2), 16) - parseInt(b.cells.slice(i, i + 2), 16)) >= CELL_DIFF) out.push(i / 2);
+  }
+  return out;
+}
+
+/** The box around changed cells, as fractions of the signature's area: { x, y, w, h }. */
+function cellBox(sig, cells) {
+  if (!cells?.length) return null;
+  const xs = cells.map(i => i % sig.gw), ys = cells.map(i => Math.floor(i / sig.gw));
+  const x0 = Math.min(...xs), x1 = Math.max(...xs) + 1, y0 = Math.min(...ys), y1 = Math.max(...ys) + 1;
+  return { x: x0 / sig.gw, y: y0 / sig.gh, w: (x1 - x0) / sig.gw, h: (y1 - y0) / sig.gh };
+}
+
+/**
+ * A source of signatures of one window: { next(): Promise<sig>, close() }. The real helper streams one JSON line a
+ * picture (sig --every); a test's fake helper is asked once a poll.
+ */
+function sigSource({ windowId, rect, every, forMs }) {
+  // --pause-file: the helper itself takes no picture while Handry's confirmation dialog is open ({ paused: true })
+  const args = ['sig', '--window', String(windowId), ...(rect ? ['--rect', rect.map(v => v.toFixed(4)).join(',')] : []), '--every', String(every), '--for', String(Math.round(forMs)), '--pause-file', path.join(HOME, 'confirming.json')];
+  if (fakeHelper) {
+    let first = true;
+    return {
+      async next() { if (!first) await sleep(every); first = false; return fakeHelper(args); },
+      close() {}
+    };
+  }
+  ensureHelper();
+  const child = execFile(HELPER, args, { maxBuffer: 64 * 1024 * 1024 });
+  const lines = [];
+  const waiting = [];
+  let buf = '';
+  let ended = false;
+  const give = item => { const w = waiting.shift(); if (w) w(item); else lines.push(item); };
+  child.stdout.on('data', chunk => {
+    buf += chunk;
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      try { give(JSON.parse(line)); } catch {}
+    }
+  });
+  const end = () => { if (ended) return; ended = true; while (waiting.length) waiting.shift()({ error: T('Görüntü akışı bitti.', 'The picture stream ended.'), code: 'ENDED' }); };
+  child.on('exit', end);
+  child.on('error', end);
+  return {
+    next() {
+      if (lines.length) return Promise.resolve(lines.shift());
+      if (ended) return Promise.resolve({ error: T('Görüntü akışı bitti.', 'The picture stream ended.'), code: 'ENDED' });
+      return new Promise(resolve => waiting.push(resolve));
+    },
+    close() { try { child.kill(); } catch {} }
+  };
+}
+
+/** region (pixels of the last desktop_screenshot: { x, y, w, h }) → fractions of window f, or throws. */
+function regionFractions(region, f) {
+  const shot = lastShot();
+  const r = { x: Number(region.x), y: Number(region.y), w: Number(region.w ?? region.width), h: Number(region.h ?? region.height) };
+  if (![r.x, r.y, r.w, r.h].every(Number.isFinite) || r.w <= 0 || r.h <= 0) throw new JevisError('BAD_ARGS', T('region: son desktop_screenshot\'un pikselleriyle { x, y, w, h } ver.', 'region: give { x, y, w, h } in pixels of the last desktop_screenshot.'));
+  inImage(shot, r.x, r.y);
+  inImage(shot, Math.min(r.x + r.w, shot.image.w), Math.min(r.y + r.h, shot.image.h));
+  const b = f.bounds;
+  // the screenshot's pixels → global points → fractions of the window now
+  const gx = shot.area.x + (r.x * shot.area.w) / shot.image.w, gy = shot.area.y + (r.y * shot.area.h) / shot.image.h;
+  const gw = (r.w * shot.area.w) / shot.image.w, gh = (r.h * shot.area.h) / shot.image.h;
+  if (shot.windowId) {
+    if (shot.windowId !== f.windowId) throw new JevisError('STALE', otherWindow(shot.app));
+    if (Math.abs(b.Width - shot.area.w) > 2 || Math.abs(b.Height - shot.area.h) > 2) throw new JevisError('STALE', T('Pencerenin boyutu değişti; yeni bir desktop_screenshot al.', 'The window changed size; take a new desktop_screenshot.'));
+    return [r.x / shot.image.w, r.y / shot.image.h, Math.min(r.w / shot.image.w, 1), Math.min(r.h / shot.image.h, 1)];
+  }
+  const fx = (gx - b.X) / b.Width, fy = (gy - b.Y) / b.Height;
+  const x0 = Math.max(0, fx), y0 = Math.max(0, fy), x1 = Math.min(1, fx + gw / b.Width), y1 = Math.min(1, fy + gh / b.Height);
+  if (x1 <= x0 || y1 <= y0) throw new JevisError('BAD_ARGS', T('region pencerenin dışında kalıyor.', 'region is outside the window.'));
+  return [x0, y0, x1 - x0, y1 - y0];
+}
+
+/**
+ * Waits until the picture of an app's front window (or of region in it) changes, then until it stops moving for
+ * settleMs. Nothing changing in `seconds` is an answer too, not an error: { changed: false }. While a confirmation
+ * dialog is open nothing is captured (the time still runs).
+ * → { changed, waited, settled?, moving?, gone?, box?, app, window, now?, shot? }
+ */
+// rect (S16-C, the watcher): the region already as fractions of the window [x, y, w, h] (regionOf), so a watcher
+// running for many minutes doesn't depend on the last screenshot staying young.
+export async function waitForChange({ app, seconds = 5, region, rect: givenRect, settleMs = 250, pollMs = CHANGE_POLL_MS } = {}) {
+  notDuringDialog();
+  const limit = Math.min(Math.max(Number(seconds) || 5, 0.5), 60) * 1000;
+  const settle = Math.min(Math.max(Number.isFinite(Number(settleMs)) ? Number(settleMs) : 250, 0), 3000);
+  const f = await ax('frontmost', ...(await appArgs(app)));
+  if (!f?.windowId || !f.bounds) throw new JevisError('NO_WINDOW', T(`${f?.app || 'Uygulama'} için önde beklenecek bir pencere yok.`, `${f?.app || 'The app'} has no window in front to wait on.`));
+  const rect = Array.isArray(givenRect) && givenRect.length === 4 ? givenRect : region ? regionFractions(region, f) : null;
+  const started = Date.now();
+  const forMs = limit + settle + START_SETTLE_MAX_MS + 3000;
+  const source = sigSource({ windowId: f.windowId, rect, every: pollMs, forMs });
+  const result = extra => ({ change: true, app: f.app, window: f.window, region: Boolean(rect), settleMs: settle, waited: Date.now() - started, ...extra });
+  const next = async () => {
+    if (isStopped()) throw new JevisError('STOPPED', T('Kullanıcı acil durdurma yaptı.', 'The user pressed the emergency stop.'));
+    const s = await source.next();
+    // while the user is being asked the helper takes no picture; a picture from just before the dialog is not used
+    if (s?.paused || dialogOpen()) return { paused: true };
+    if (s?.error && s.code === 'CAPTURE') {
+      const { screenRecording } = await ax('trusted').catch(() => ({}));
+      if (screenRecording === false) throw new JevisError('NO_PERMISSION', T(`Ekran Kaydı izni yok. Sistem Ayarları › Gizlilik ve Güvenlik › Ekran ve Sistem Sesi Kaydı bölümünde ${APP_NAME} uygulamasını (ya da onu çalıştıran Terminal / VS Code'u) aç.`, `No Screen Recording permission. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on ${APP_NAME} (or the Terminal / VS Code that runs it).`));
+    }
+    return s;
+  };
+  try {
+    let base = await next();
+    if (base?.error) {
+      if (base.code === 'NO_WINDOW') return result({ changed: true, windowGone: true });
+      throw new JevisError(base.code || 'CAPTURE', base.error);
+    }
+    // still moving from what was done just before (one's own piece sliding): the start is when it rests
+    let moving = 0;
+    for (let prev = base; Date.now() - started < START_SETTLE_MAX_MS;) {
+      const s = await next();
+      if (s?.paused || s?.error) break;
+      const d = sigDiff(prev, s);
+      if (d && !d.length) { base = s; break; }
+      moving = Date.now() - started;
+      prev = base = s;
+    }
+    for (;;) {
+      if (Date.now() - started > limit) return result({ changed: false, ...(moving ? { moving } : {}) });
+      const s = await next();
+      if (s?.paused) continue;
+      if (s?.error) {
+        if (s.code === 'NO_WINDOW') return result({ changed: true, windowGone: true });
+        throw new JevisError(s.code || 'CAPTURE', s.error);
+      }
+      const d = sigDiff(base, s);
+      if (d && !d.length) continue;
+      // changed: now until it rests for settle ms (at most 3 s more)
+      const changedAt = Date.now() - started;
+      let last = s, restSince = Date.now(), settled = true;
+      const settleEnd = Date.now() + settle + 3000;
+      while (settle > 0 && Date.now() - restSince < settle) {
+        if (Date.now() > settleEnd) { settled = false; break; }
+        const n = await next();
+        if (n?.paused) continue;
+        if (n?.error) break;
+        const dd = sigDiff(last, n);
+        if (!dd || dd.length) restSince = Date.now();
+        last = n;
+      }
+      const cells = sigDiff(base, last);
+      const frac = cells ? cellBox(last, cells) : null;
+      let box = null;
+      if (frac) {
+        const [rx, ry, rw, rh] = rect || [0, 0, 1, 1];
+        const b = last.bounds || f.bounds;
+        box = { x: Math.round(b.X + (rx + frac.x * rw) * b.Width), y: Math.round(b.Y + (ry + frac.y * rh) * b.Height), w: Math.round(frac.w * rw * b.Width), h: Math.round(frac.h * rh * b.Height) };
+        // the same box in pixels of the last screenshot of this window (what desktop_click_at takes)
+        const shot = loadState().shot;
+        if (shot?.windowId && shot.windowId === f.windowId && Date.now() - shot.at <= SHOT_MAX_AGE_MS && shot.area?.w && shot.image?.w) {
+          const kx = shot.image.w / shot.area.w, ky = shot.image.h / shot.area.h;
+          box.shot = { x: Math.round((box.x - b.X) * kx), y: Math.round((box.y - b.Y) * ky), w: Math.round(box.w * kx), h: Math.round(box.h * ky) };
+        }
+      }
+      return result({ changed: true, changedAt, settled, ...(moving ? { moving } : {}), ...(box ? { box, cells: cells.length } : {}) });
+    }
+  } finally {
+    source.close();
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The watcher's read-only helpers (S16-C, core/watcher.js): an app's front window, a region as fractions of it, and
+// one picture of that window (in the background too; nothing is brought to the front, nothing is kept on disk).
+
+/** The front window of an app (name, bundle id or pid; none: the front app): { app, pid, windowId, window, bounds }. */
+export async function appWindow(app) {
+  return ax('frontmost', ...(await appArgs(app)));
+}
+
+/** region (pixels of the last desktop_screenshot) → fractions [x, y, w, h] of window f (appWindow), or throws. */
+export function regionOf(region, f) {
+  return regionFractions(region, f);
+}
+
+/**
+ * One picture of a window by its id (screencapture -l: also when other windows cover it), for the watcher's eye:
+ * { base64, mimeType, width, height, full: { buffer, width, height } }: the eye's copy has its long side ≤ max
+ * (only rect of the window when given: fractions [x, y, w, h]); full is the whole window at its own size (a PHOTO of
+ * that moment; full: false leaves it out, S18 desktop_look). The files live in a fresh temp folder that is removed
+ * before this returns.
+ */
+export async function windowFrame({ windowId, rect = null, max = 768, full: keepFull = true } = {}) {
+  if (!windowId) throw new JevisError('NO_WINDOW', T('Bakılacak pencere yok.', 'There is no window to look at.'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'handry-eye-'));
+  try {
+    const full = path.join(dir, 'full.jpg');
+    try {
+      await captureRun('screencapture', ['-x', '-o', '-t', 'jpg', '-l', String(windowId), full]);
+    } catch (err) {
+      const { screenRecording } = await ax('trusted').catch(() => ({}));
+      if (screenRecording === false) throw new JevisError('NO_PERMISSION', T('Ekran Kaydı izni yok.', 'No Screen Recording permission.'));
+      throw err;
+    }
+    const size = async file => {
+      const { stdout } = await captureRun('sips', ['-g', 'pixelWidth', '-g', 'pixelHeight', file]);
+      return { w: Number(stdout.match(/pixelWidth: (\d+)/)?.[1]) || 0, h: Number(stdout.match(/pixelHeight: (\d+)/)?.[1]) || 0 };
+    };
+    const whole = await size(full);
+    let src = full;
+    if (Array.isArray(rect) && rect.length === 4 && whole.w && whole.h) {
+      const [fx, fy, fw, fh] = rect;
+      const ox = Math.min(whole.w - 9, Math.max(0, Math.round(fx * whole.w))), oy = Math.min(whole.h - 9, Math.max(0, Math.round(fy * whole.h)));
+      // (sips leaves the picture uncropped when the crop reaches the bottom edge exactly: one pixel short of it)
+      const cw = Math.max(8, Math.min(Math.round(fw * whole.w), whole.w - ox - 1)), ch = Math.max(8, Math.min(Math.round(fh * whole.h), whole.h - oy - 1));
+      src = path.join(dir, 'part.jpg');
+      await captureRun('sips', ['-c', String(ch), String(cw), '--cropOffset', String(oy), String(ox), full, '--out', src]);
+    }
+    const small = path.join(dir, 'eye.jpg');
+    await captureRun('sips', ['-Z', String(Math.round(max) || 768), src, '--out', small]);
+    const seen = await size(small);
+    // (full: false, desktop_look: only the eye's copy; the whole window isn't read at all)
+    const buffer = keepFull ? fs.readFileSync(full) : null;
+    return { base64: fs.readFileSync(small).toString('base64'), mimeType: 'image/jpeg', width: seen.w, height: seen.h, ...(keepFull ? { full: { buffer, width: whole.w, height: whole.h } } : {}) };
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
+}
+
+/** desktop_wait change: true with the "what changed" block (and a picture when the window's controls didn't change). */
+export async function waitChange(opts = {}) {
+  const r = await waitForChange(opts);
+  if (!r.changed || !lookingNow()) return r;
+  const f = await frontmost().catch(() => ({}));
+  const look = await lookNow(f, { quiet: false });
+  // the change was in the picture (a board, a canvas, a video) and the controls say nothing: a small picture of it
+  if (!look.shot && f.windowId && /Nothing changed|hiçbir şey değişmedi/.test(look.now || '')) {
+    const s = await screenshot({ max: 900 }).catch(() => null);
+    if (s) return { ...r, app: f.app, window: f.window, now: T(`Değişen görüntüde; küçük bir görüntü ekte (${s.width}×${s.height} piksel; desktop_click_at bu piksellerle tıklar).`, `The change is in the picture; a small picture is attached (${s.width}×${s.height} pixels; desktop_click_at clicks in these pixels).`), shot: s };
+  }
+  return { ...r, app: f.app, window: f.window, ...look };
+}
+
+/** May Handry send Apple Events to that app? granted | denied | ask | not_running (never asks). */
+/**
+ * The Apple menu's items, read from Finder's menu bar (Finder always runs).
+ * Pressing one works in the background, like clicking it; only Accessibility is needed.
+ */
+export async function appleMenu() {
+  await ensureTrusted();
+  const finder = (await apps()).find(a => a.bundleId === 'com.apple.finder');
+  if (!finder) throw new JevisError('NO_APP', T('Finder çalışmıyor; Apple menüsüne ulaşılamadı.', "Finder isn't running; couldn't reach the Apple menu."));
+  const tree = await ax('tree', '--pid', finder.pid, '--menus', '--max', '2000');
+  return { pid: finder.pid, items: tree.elements.filter(e => e.path.startsWith('m.0.0.')).map(e => ({ name: clean(e.name), path: e.path })) };
+}
+
+/** Presses the Apple menu item with one of these names ("Ekranı Kilitle" / "Lock Screen"). */
+export async function pressAppleMenu(names) {
+  const { pid, items } = await appleMenu();
+  const item = items.find(i => names.includes(i.name));
+  if (!item) throw new JevisError('NOT_FOUND', T(`Apple menüsünde "${names[0]}" yok.`, `The Apple menu has no "${names.join('" or "')}".`));
+  await ax('press', '--pid', pid, item.path, '--expect', item.name);
+  return item.name;
+}
+
+export async function automationState(bundleId) {
+  return ax('automation', bundleId);
+}
+
+/** Records the microphone to a 16 kHz WAV (for whisper.cpp). */
+export async function record(seconds, file) {
+  return ax('record', seconds, file);
+}
+
+export function formatRead(r, { maxElements = 250 } = {}) {
+  const lines = T(
+    [`Uygulama: ${r.app}`, `Pencere: ${r.window || '(yok)'}`, '', `Öğeler (${r.elements.length}${r.truncated ? ', liste kısaltıldı' : ''}):`],
+    [`App: ${r.app}`, `Window: ${r.window || '(none)'}`, '', `Controls (${r.elements.length}${r.truncated ? ', list shortened' : ''}):`]
+  );
+  for (const e of r.elements.slice(0, maxElements)) lines.push(`#${e.id} ${labelOf(e)}`);
+  if (r.seenNote) lines.push('', r.seenNote);
+  if (r.texts.length) lines.push('', T('Metinler:', 'Texts:'), ...r.texts.slice(0, 80));
+  return lines.join('\n');
+}
+
+/** What desktop_wait change: true saw, in one or two sentences. */
+function changeText(res) {
+  const sec = ms => (ms / 1000).toFixed(1);
+  const what = res.region ? T('Bölgenin görüntüsü', 'The picture of the region') : T('Pencerenin görüntüsü', "The window's picture");
+  const lines = [];
+  if (res.moving) lines.push(T(`Bekleme başladığında görüntü hâlâ değişiyordu (${sec(res.moving)} sn); durduğu andan sonrası beklendi.`, `The picture was still changing when the wait began (${sec(res.moving)} s); the wait counted from when it stopped.`));
+  if (res.windowGone) lines.push(T(`Pencere kapandı ya da ekrandan gitti (${sec(res.waited)} sn).`, `The window closed or left the screen (${sec(res.waited)} s).`));
+  else if (res.changed) {
+    const rest = res.settled === false ? T(', hâlâ hareket ediyor', ', still moving') : res.settleMs ? T(`, ${res.settleMs} ms durulunca`, `, after it rested ${res.settleMs} ms`) : '';
+    const where = res.box ? (res.box.shot
+      ? T(`; değişen yer son ekran görüntüsünde x ${res.box.shot.x}, y ${res.box.shot.y}, ${res.box.shot.w}×${res.box.shot.h} piksel`, `; what changed is at x ${res.box.shot.x}, y ${res.box.shot.y}, ${res.box.shot.w}×${res.box.shot.h} pixels of the last screenshot`)
+      : T(`; değişen yer ekranda x ${res.box.x}, y ${res.box.y}, ${res.box.w}×${res.box.h} nokta`, `; what changed is at x ${res.box.x}, y ${res.box.y}, ${res.box.w}×${res.box.h} points on the screen`)) : '';
+    lines.push(T(`${what} değişti (${sec(res.changedAt ?? res.waited)} sn sonra${rest}; toplam ${sec(res.waited)} sn)${where}.`, `${what} changed (after ${sec(res.changedAt ?? res.waited)} s${rest}; ${sec(res.waited)} s in all)${where}.`));
+  } else lines.push(T(`${sec(res.waited)} sn beklendi; ${what.toLocaleLowerCase('tr')} değişmedi. Bu bir hata değil: henüz bir şey olmadı; gerekirse yeniden bekle.`, `Waited ${sec(res.waited)} s; ${what.charAt(0).toLowerCase()}${what.slice(1)} didn't change. Not an error: nothing has happened yet; wait again if needed.`));
+  return lines.join('\n');
+}
+
+export function formatOutcome(res) {
+  const parts = [];
+  const secs = () => (res.waited / 1000).toFixed(1);
+  if (res.element) parts.push(T(`Öğe: "${res.element.name}"${res.jev ? ` (Jev %${res.jev.confidence}, ${res.jev.ms} ms)` : ''}`, `Control: "${res.element.name}"${res.jev ? ` (Jev ${res.jev.confidence}%, ${res.jev.ms} ms)` : ''}`));
+  if (res.typed !== undefined) parts.push(T(`${res.typed} karakter yazıldı`, `${res.typed} ${res.typed === 1 ? 'character' : 'characters'} typed`));
+  if (res.key) parts.push(T(`Tuş: ${res.key}`, `Key: ${res.key}`));
+  if (res.approval) parts.push(T(`Kullanıcı onayladı (${res.approval.reason})`, `The user allowed it (${res.approval.reason})`));
+  if (res.quit) parts.push(T(`Kapatıldı: ${res.quit}`, `Quit: ${res.quit}`));
+  if (res.point) parts.push(T(`Tıklandı: (${res.point.x}, ${res.point.y})${res.hit ? ` — altında [${res.hit.role}] ${res.hit.name || '(isimsiz)'}` : ''}`, `Clicked: (${res.point.x}, ${res.point.y})${res.hit ? ` — under it [${res.hit.role}] ${res.hit.name || '(unnamed)'}` : ''}`));
+  if (res.raised) parts.push(T(`Pencere öne getirildi: ${res.raised}`, `Window brought to the front: ${res.raised}`));
+  if (res.found) parts.push(T(`Göründü: "${res.found}" (${secs()} sn)`, `Showed up: "${res.found}" (${secs()} s)`));
+  if (res.change) parts.push(changeText(res));
+  if (res.gone) parts.push(T(`Kayboldu (${secs()} sn)`, `Gone (${secs()} s)`));
+  if (res.note) parts.push(res.note);
+  if (res.app !== undefined) parts.push(T(`Önde: ${res.app}${res.window ? ` — ${res.window}` : ''}`, `In front: ${res.app}${res.window ? ` — ${res.window}` : ''}`));
+  if (res.now) parts.push(res.now);
+  return parts.join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// Şifre alanı ve pencere yerleştirme 
+// ---------------------------------------------------------------------------
+
+/**
+ * Bir uygulamanın alanına kasadaki şifreyi yazar. Değer hiçbir mesaja, onaya ya da kayda girmez.
+ * Terminallere hiç yazılmaz. Şifre sadece izin listesinde "app:<uygulama adı ya da paket kimliği>" olan uygulamalarda.
+ */
+export async function fillSecret(target, secretName, { app } = {}) {
+  notDuringDialog();
+  await ensureTrusted();
+  const { listSecrets, readSecret } = await import('../guard/vault.js');
+  const kayit = listSecrets().find(s => s.name === secretName);
+  if (!kayit) throw new JevisError('NOT_ALLOWED', T(`"${secretName}" adında kayıtlı bir şifre yok.`, `No saved password is called "${secretName}".`));
+  const el = await resolve(target, 'type', { app });
+  if (SHELL_APPS.has(el.bundleId)) throw new JevisError('NOT_ALLOWED', T('Terminale şifre yazılmaz.', 'Passwords are never typed into a terminal.'));
+  const uygulama = (await apps()).find(a => String(a.pid) === String(el.pid));
+  const adlar = [uygulama?.name, el.bundleId].filter(Boolean).map(x => `app:${String(x).toLowerCase()}`);
+  if (!kayit.sites.some(s => adlar.includes(String(s).toLowerCase()))) {
+    throw new JevisError('NOT_ALLOWED', T(`"${secretName}" bu uygulamada kullanılamaz. İzinli olanlar: ${kayit.sites.join(', ') || '(hiçbiri)'}. Bu uygulama: ${adlar.join(' / ')}`, `"${secretName}" can't be used in this app. Allowed: ${kayit.sites.join(', ') || '(none)'}. This app: ${adlar.join(' / ')}`));
+  }
+  const deger = await readSecret(secretName);
+  const res = await ax('setvalue', el.path, deger, '--pid', el.pid);
+  return { element: { name: el.name, role: el.role }, jev: { confidence: pct(el.pick.confidence), ms: el.pick.ms }, typed: deger.length, method: res.method, note: T('Şifre yazıldı (değer gösterilmez).', 'Password typed (the value is not shown).'), ...(await after(el.pid)) };
+}
+
+/** Ekranların kullanılabilir alanları (menü çubuğu ve Dock hariç), sol üst köşe başlangıçlı. */
+async function ekranlar() {
+  const { stdout } = await execFileAsync('osascript', ['-l', 'JavaScript', '-e',
+    "ObjC.import('AppKit'); const s = $.NSScreen.screens.js; const anaY = s[0].frame.size.height; JSON.stringify(s.map(e => { const v = e.visibleFrame; return { x: v.origin.x, y: anaY - (v.origin.y + v.size.height), w: v.size.width, h: v.size.height }; }))"]);
+  return JSON.parse(stdout.trim());
+}
+
+const YERLER = {
+  tam: e => [e.x, e.y, e.w, e.h],
+  sol: e => [e.x, e.y, Math.floor(e.w / 2), e.h],
+  sag: e => [e.x + Math.floor(e.w / 2), e.y, Math.ceil(e.w / 2), e.h],
+  ust: e => [e.x, e.y, e.w, Math.floor(e.h / 2)],
+  alt: e => [e.x, e.y + Math.floor(e.h / 2), e.w, Math.ceil(e.h / 2)],
+  orta: e => [e.x + Math.floor(e.w * 0.15), e.y + Math.floor(e.h * 0.1), Math.floor(e.w * 0.7), Math.floor(e.h * 0.8)]
+};
+
+// The places in English, for the result and for a yer given in English ("left", "full") or with Turkish letters ("sağ", "üst").
+const YER_EN = { tam: 'full', sol: 'left', sag: 'right', ust: 'top', alt: 'bottom', orta: 'center', kucult: 'minimize', geri: 'restore' };
+const YER_ALIAS = { ...Object.fromEntries(Object.entries(YER_EN).map(([tr, en]) => [en, tr])), sağ: 'sag', üst: 'ust', küçült: 'kucult', centre: 'orta', centered: 'orta', minimise: 'kucult', back: 'geri' };
+const yerText = yer => T(yer, YER_EN[yer] || yer);
+
+/** Düzenlemeden önce pencerenin yeri ve boyutu saklanır: "geri" onu eski yerine koyar */
+async function yeriKaydet(pid, pencere) {
+  const r = await ax('windows', '--pid', pid).catch(() => null);
+  const w = r?.windows?.find(x => !pencere || String(x.title || '').toLocaleLowerCase('tr').includes(String(pencere).toLocaleLowerCase('tr')));
+  if (!w || w.minimized) return;
+  const state = loadState();
+  const yerler = state.pencereYerleri || {};
+  yerler[`${r.app}|${w.title || ''}`] = { x: w.x, y: w.y, w: w.w, h: w.h, zaman: Date.now() };
+  saveState({ pencereYerleri: yerler });
+}
+
+async function pencereYerlestir(pid, pencere, [x, y, w, h]) {
+  await yeriKaydet(pid, pencere);
+  const r = await ax('setframe', x, y, w, h, '--pid', pid, ...(pencere ? ['--title', pencere] : []));
+  const fark = Math.abs(r.w - w) > 8 || Math.abs(r.h - h) > 8;
+  return T(`${r.title || '(adsız pencere)'} (${r.w}×${r.h}${fark ? `; istenen ${w}×${h}, uygulama daha küçük/büyük olamıyor` : ''})`, `${r.title || '(untitled window)'} (${r.w}×${r.h}${fark ? `; asked for ${w}×${h}, the app can't get smaller/bigger` : ''})`);
+}
+
+/**
+ * Pencereyi ekranda yerleştirir: tam, sol, sag, ust, alt, orta. ikinci verilirse iki uygulama yan yana
+ * (ilki sol, ikincisi sağ). ekran: 1 = ana ekran.
+ */
+export async function arrange(...args) {
+  const r = await arrangeOnly(...args);
+  if (!lookingNow()) return r;
+  const f = await frontmost().catch(() => ({}));
+  return { ...r, app: f.app, window: f.window, ...(await lookNow(f)) };
+}
+
+async function arrangeOnly(app, yer = 'tam', { pencere, ikinci, ekran = 1, uygulamalar } = {}) {
+  notDuringDialog();
+  await ensureTrusted();
+  const liste = await ekranlar();
+  const e = liste[Math.min(Math.max(1, Number(ekran) || 1), liste.length) - 1];
+  yer = YER_ALIAS[String(yer).toLowerCase()] || yer;
+  if (yer === 'kucult') return kucult(app, pencere);
+  if (yer === 'geri') return geriGetir(app, pencere);
+  // ikiden fazla uygulama: ızgara (3 sütun, 2×2, 3×2...)
+  const hepsi = [app, ...(uygulamalar || [])].filter(Boolean);
+  if (hepsi.length > 2) return izgara(hepsi, e, liste);
+  if (!YERLER[yer]) throw new JevisError('BAD_ARGS', T(`yer şunlardan biri olmalı: ${Object.keys(YERLER).join(', ')}, kucult, geri`, `yer must be one of: ${Object.keys(YER_EN).join(', ')} (in English: ${Object.values(YER_EN).join(', ')})`));
+  if (hepsi.length === 2 && !ikinci) ikinci = hepsi[1];
+  const [, pid] = await appArgs(app);
+  const yapilan = [`${app}: ${await pencereYerlestir(pid, pencere, YERLER[ikinci ? 'sol' : yer](e))} → ${yerText(ikinci ? 'sol' : yer)}`];
+  if (ikinci) {
+    const [, pid2] = await appArgs(ikinci);
+    yapilan.push(`${ikinci}: ${await pencereYerlestir(pid2, '', YERLER.sag(e))} → ${T('sağ', 'right')}`);
+  }
+  const hangi = `${liste.indexOf(e) + 1}/${liste.length}`;
+  return { note: T(`Yerleştirildi (ekran ${hangi}):\n${yapilan.join('\n')}`, `Arranged (display ${hangi}):\n${yapilan.join('\n')}`) };
+}
+
+/** Izgara: n pencere için sütun × satır (3 → 3×1, 4 → 2×2, 5-6 → 3×2, 7-9 → 3×3) */
+export function izgaraBoyutu(n) {
+  if (n <= 3) return [n, 1];
+  if (n === 4) return [2, 2];
+  if (n <= 6) return [3, 2];
+  return [3, Math.ceil(n / 3)];
+}
+
+async function izgara(uygulamalar, e, liste) {
+  const [sutun, satir] = izgaraBoyutu(uygulamalar.length);
+  const gw = Math.floor(e.w / sutun), gh = Math.floor(e.h / satir);
+  const yapilan = [];
+  for (const [i, app] of uygulamalar.entries()) {
+    const [, pid] = await appArgs(app);
+    const x = e.x + (i % sutun) * gw, y = e.y + Math.floor(i / sutun) * gh;
+    const [c, r] = [(i % sutun) + 1, Math.floor(i / sutun) + 1];
+    yapilan.push(`${app}: ${await pencereYerlestir(pid, '', [x, y, gw, gh])} → ${T(`${c}. sütun, ${r}. satır`, `column ${c}, row ${r}`)}`);
+  }
+  const hangi = `${liste.indexOf(e) + 1}/${liste.length}`;
+  return { note: T(`${uygulamalar.length} pencere ${sutun}×${satir} dizildi (ekran ${hangi}):\n${yapilan.join('\n')}`, `${uygulamalar.length} windows arranged ${sutun}×${satir} (display ${hangi}):\n${yapilan.join('\n')}`) };
+}
+
+async function kucult(app, pencere) {
+  const [, pid] = await appArgs(app);
+  await yeriKaydet(pid, pencere);
+  const r = await ax('minimize', '--pid', pid, ...(pencere ? ['--title', pencere] : []));
+  return { note: T(`${app}: ${r.title || 'pencere'} Dock'a küçültüldü.`, `${app}: ${r.title || 'window'} minimized to the Dock.`) };
+}
+
+/** Pencereyi küçültmeden ya da yerleştirmeden önceki yerine ve boyutuna koyar (kayıt yoksa sadece açar) */
+async function geriGetir(app, pencere) {
+  const [, pid] = await appArgs(app);
+  const r = await ax('windows', '--pid', pid);
+  const w = r.windows.find(x => !pencere || String(x.title || '').toLocaleLowerCase('tr').includes(String(pencere).toLocaleLowerCase('tr')));
+  if (!w) throw new JevisError('NOT_FOUND', T(`${app} içinde böyle bir pencere yok.`, `${app} has no such window.`));
+  const kayit = (loadState().pencereYerleri || {})[`${r.app}|${w.title || ''}`];
+  if (kayit) {
+    const s = await ax('setframe', kayit.x, kayit.y, kayit.w, kayit.h, '--pid', pid, ...(w.title ? ['--title', w.title] : []));
+    return { note: T(`${app}: ${s.title || 'pencere'} eski yerine kondu (${s.w}×${s.h}).`, `${app}: ${s.title || 'window'} put back where it was (${s.w}×${s.h}).`) };
+  }
+  await ax('raise', w.index, '--pid', pid);
+  return { note: T(`${app}: ${w.title || 'pencere'} açıldı (eski yeri kayıtlı değildi).`, `${app}: ${w.title || 'window'} brought up (where it was before wasn't saved).`) };
+}

@@ -1,0 +1,226 @@
+/* Handry · © 2026 Berat Olekli (purplefox) · github.com/purplefox21/handry */
+/* The compact Handry bar. In Handry.app it hangs from the top of the screen
+   on a black shape that grows out of the camera notch, so the page itself is
+   transparent and always light-on-black; opened in a browser it gets its own
+   black card. No colors but red for what went wrong. */
+
+:root {
+  --text: #f5f5f7;
+  --text-2: rgba(255, 255, 255, 0.62);
+  --text-3: rgba(255, 255, 255, 0.38);
+  --line: rgba(255, 255, 255, 0.08);
+  --hover: rgba(255, 255, 255, 0.08);
+  --fill: rgba(255, 255, 255, 0.1);
+  --fill-strong: rgba(255, 255, 255, 0.2);
+  --red: #ff6b63;
+  --red-soft: rgba(255, 107, 99, 0.14);
+  --card: #000000;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html, body {
+  margin: 0;
+  background: transparent;
+  color: var(--text);
+  font: 14px/1.45 var(--font);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  user-select: none;
+}
+
+/* Opened in a normal browser: give it a card to sit on. */
+body.standalone { padding: 24px; background: #3a3a3c; min-height: 100vh; }
+body.standalone .bar { max-width: 640px; margin: 0 auto; background: var(--card); border-radius: 0 0 22px 22px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.3); }
+
+.bar { width: 100%; padding-bottom: 2px; }
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 52px;
+  padding: 0 12px 0 18px;
+}
+
+/* Handry's mark: five short bars. Still when resting, a slow wave while it
+   works, and while it listens they follow the voice (--lv, 0…1, from the app). */
+.mark {
+  flex: none;
+  width: 26px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2.5px;
+  --lv: 0;
+}
+.mark i {
+  width: 2.5px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--text-2);
+  transition: height 0.07s linear, background 0.2s;
+}
+.mark i:nth-child(1), .mark i:nth-child(5) { --k: 0.45; }
+.mark i:nth-child(2), .mark i:nth-child(4) { --k: 0.75; }
+.mark i:nth-child(3) { --k: 1; }
+.bar[data-state="busy"] .mark i { animation: wave 1s ease-in-out infinite; background: var(--text); }
+.bar[data-state="busy"] .mark i:nth-child(2) { animation-delay: 0.12s; }
+.bar[data-state="busy"] .mark i:nth-child(3) { animation-delay: 0.24s; }
+.bar[data-state="busy"] .mark i:nth-child(4) { animation-delay: 0.36s; }
+.bar[data-state="busy"] .mark i:nth-child(5) { animation-delay: 0.48s; }
+@keyframes wave { 0%, 100% { height: 4px; } 50% { height: 14px; } }
+.bar[data-state="listening"] .mark i { background: var(--text); height: calc(4px + var(--lv) * var(--k) * 16px); }
+
+#input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  caret-color: var(--text);
+  font: 400 19px/1.2 var(--font);
+  letter-spacing: -0.01em;
+  user-select: text;
+}
+#input::placeholder { color: var(--text-3); }
+.bar[data-state="listening"] #input { color: var(--text-2); }
+
+.icon-btn, .chip {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  cursor: default;
+  border-radius: 8px;
+  transition: background 0.15s, color 0.15s;
+}
+.icon-btn { width: 30px; height: 30px; display: grid; place-items: center; }
+.icon-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.icon-btn:hover, .chip:hover { background: var(--hover); color: var(--text); }
+.bar[data-state="listening"] #micBtn { color: #000; background: var(--text); }
+
+.chip {
+  height: 24px;
+  padding: 0 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-2);
+  background: var(--fill);
+  border-radius: 999px;
+}
+.chip.strong { color: var(--text); background: var(--fill-strong); }
+
+/* A thin line that runs out before a spoken command is sent. */
+.countdown { height: 1.5px; margin: 0 18px; background: transparent; transform-origin: left; border-radius: 1px; }
+.countdown.running { background: rgba(255, 255, 255, 0.7); animation: count var(--count-ms, 1000ms) linear forwards; }
+@keyframes count { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+
+.panel {
+  border-top: 1px solid var(--line);
+  margin: 0 18px;
+  padding: 10px 0 14px;
+  max-height: 380px;
+  overflow-y: auto;
+  user-select: text;
+}
+
+.now { display: flex; align-items: center; gap: 8px; color: var(--text-2); min-height: 24px; font-size: 13px; }
+.now-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.spinner {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border-radius: 50%;
+  border: 1.5px solid var(--fill-strong);
+  border-top-color: var(--text);
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.stop {
+  border: 0;
+  border-radius: 999px;
+  padding: 3px 11px;
+  font: 500 12px var(--font);
+  color: var(--text);
+  background: var(--fill);
+}
+.stop:hover { background: var(--fill-strong); }
+
+.steps { list-style: none; margin: 4px 0 0; padding: 0; }
+.steps li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 12.5px;
+  color: var(--text-3);
+  padding: 1px 0;
+}
+.steps li::before { content: "·"; width: 12px; text-align: center; flex: none; }
+.steps li.ok::before { content: "✓"; color: var(--text-2); }
+.steps li.fail::before { content: "✕"; color: var(--red); }
+.steps li span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.answer {
+  margin-top: 6px;
+  font-size: 14.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text);
+}
+.answer.error { color: var(--red); }
+
+.foot {
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--text-3);
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.foot a { color: var(--text-2); text-decoration: none; cursor: default; }
+.foot a:hover { color: var(--text); }
+
+/* Timers: the chip, the short list and a shutdown countdown. */
+.timers-chip { font-variant-numeric: tabular-nums; }
+.timers { border-top: 1px solid var(--line); margin: 0 18px; padding: 8px 0 10px; }
+.alarm {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px; margin-bottom: 6px;
+  border-radius: 12px; background: var(--red-soft); color: var(--red); font-weight: 600;
+}
+.alarm-text { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
+.alarm-cancel { border: 0; border-radius: 999px; padding: 6px 16px; font: 600 14px var(--font); color: #000; background: var(--text); }
+.timer-rows { list-style: none; margin: 0; padding: 0; }
+.timer-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.timer-row + .timer-row { border-top: 1px solid var(--line); }
+.timer-row-text { flex: 1; min-width: 0; }
+.timer-row-title { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.timer-row-sub { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.timer-x { width: auto; min-width: 30px; padding: 0 8px; font-size: 13px; color: var(--text-3); }
+.timer-x.sure { color: #fff; background: var(--red); }
+.timer-row.linked .timer-row-text { cursor: pointer; }
+.timer-row.linked:hover .timer-row-title { color: var(--text-2); }
+
+/* The pen: the question goes with the user's drawing. Their lines are lime (#C6FF00), so is this. */
+.pen-chip { flex: none; color: #1a2400; background: #c6ff00; font-weight: 600; }
+.pen-chip b { margin-left: 2px; font-weight: 700; opacity: 0.6; }
+.pen-chip:hover { color: #1a2400; background: #d8ff4d; }
+.pen-targets { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 18px 10px 54px; font-size: 11.5px; color: var(--text-2); align-items: center; }
+.pen-targets .chip { height: 22px; }
+
+/* Voice mode: Handry listens all the time. A red dot that breathes, always in the bar while it is on. */
+.voice-chip { display: inline-flex; align-items: center; gap: 6px; color: var(--text); background: var(--red-soft); }
+.voice-chip:hover { color: var(--text); background: rgba(255, 107, 99, 0.24); }
+.voice-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--red); animation: breathe 2.4s ease-in-out infinite; }
+@keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+/* What Handry says while a job runs (the talker), above the steps. */
+.talk-line { font-size: 14.5px; line-height: 1.5; color: var(--text); margin-bottom: 4px; white-space: pre-wrap; word-break: break-word; }
+.talk-line.note { font-size: 12.5px; color: var(--text-3); }

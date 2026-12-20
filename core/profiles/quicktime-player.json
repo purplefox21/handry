@@ -1,0 +1,19 @@
+{
+  "id": "quicktime-player",
+  "name": "QuickTime Player",
+  "apps": ["com.apple.QuickTimePlayerX", "QuickTime Player"],
+  "verified": false,
+  "note": "Small generic profile (play / pause and a frame step), so profiles work on more than one app. Space is a toggle: \"dur\" while paused plays again.",
+  "settings": { "maxRepeat": 20 },
+  "commands": [
+    { "id": "play_pause", "label": { "tr": "Oynat / duraklat", "en": "Play / pause" },
+      "say": { "tr": ["başlat", "oynat", "devam et", "dur", "durdur", "duraklat"], "en": ["play", "pause", "resume", "stop"] },
+      "do": { "key": "space" } },
+    { "id": "frame_fwd", "label": { "tr": "Kare ileri", "en": "Frame forward" }, "count": true, "repeatable": true,
+      "say": { "tr": ["kare ileri", "kare ileri git", "sonraki kare"], "en": ["frame forward", "frames forward", "next frame"] },
+      "do": { "key": "right" }, "note": "→ steps one frame while paused." },
+    { "id": "frame_back", "label": { "tr": "Kare geri", "en": "Frame back" }, "count": true, "repeatable": true,
+      "say": { "tr": ["kare geri", "kare geri git", "önceki kare"], "en": ["frame back", "frames back", "previous frame"] },
+      "do": { "key": "left" } }
+  ]
+}

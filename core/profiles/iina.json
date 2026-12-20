@@ -1,0 +1,19 @@
+{
+  "id": "iina",
+  "name": "IINA",
+  "apps": ["com.colliderli.iina", "IINA"],
+  "verified": false,
+  "note": "Small generic profile: Space plays and pauses, → / ← seek 5 seconds (IINA's default keys).",
+  "settings": { "maxRepeat": 20 },
+  "commands": [
+    { "id": "play_pause", "label": { "tr": "Oynat / duraklat", "en": "Play / pause" },
+      "say": { "tr": ["başlat", "oynat", "devam et", "dur", "durdur", "duraklat"], "en": ["play", "pause", "resume", "stop"] },
+      "do": { "key": "space" } },
+    { "id": "seek_fwd", "label": { "tr": "İleri sar", "en": "Seek forward" }, "count": true, "repeatable": true,
+      "say": { "tr": ["ileri sar", "biraz ileri sar", "ileri atla"], "en": ["skip forward", "seek forward", "fast forward"] },
+      "do": { "key": "right" } },
+    { "id": "seek_back", "label": { "tr": "Geri sar", "en": "Seek back" }, "count": true, "repeatable": true,
+      "say": { "tr": ["geri sar", "biraz geri sar", "geri atla"], "en": ["skip back", "seek back", "rewind"] },
+      "do": { "key": "left" } }
+  ]
+}

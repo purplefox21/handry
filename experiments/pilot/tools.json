@@ -1,0 +1,2138 @@
+{
+  "dumpedAt": "2026-12-17T07:15:09.697Z",
+  "basic": [
+    {
+      "name": "browser_open",
+      "group": "basic",
+      "description": "Open a web page in the Handry Chrome window. Accepts a URL, a domain (\"appstoreconnect.apple.com\") or search words (Google).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "new_tab": {
+            "type": "boolean",
+            "description": "Open in a new tab instead of the current one."
+          },
+          "new_window": {
+            "type": "boolean",
+            "description": "Open in a new Chrome window (e.g. to put two pages side by side with window_arrange)."
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_read",
+      "group": "basic",
+      "description": "List the usable elements of the current page (\"#id [role] name — nearby text {state}\") and its visible text. Call it on every new page and after big changes. Elements off screen are only counted unless all is true; they can still be targeted by name. An element keeps its #id while it stays on the page.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "include_text": {
+            "type": "boolean",
+            "description": "Include the visible page text (default true)."
+          },
+          "all": {
+            "type": "boolean",
+            "description": "List the elements off screen too."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_click",
+      "group": "basic",
+      "description": "Click an element (link, button, tab, menu item…).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "The element, described with the words shown on the page (e.g. \"Save\", \"Price\", \"None under Cartoon or Fantasy Violence\"), or an #id from browser_read such as \"#12\"."
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_type",
+      "group": "basic",
+      "description": "Type text into a field. Replaces the current value unless append is true. Not for passwords (use browser_fill_secret).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "The element, described with the words shown on the page (e.g. \"Save\", \"Price\", \"None under Cartoon or Fantasy Violence\"), or an #id from browser_read such as \"#12\"."
+          },
+          "text": {
+            "type": "string"
+          },
+          "press_enter": {
+            "type": "boolean",
+            "description": "Press Enter afterwards (may submit a form)."
+          },
+          "append": {
+            "type": "boolean",
+            "description": "Add to the end instead of replacing."
+          }
+        },
+        "required": [
+          "target",
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_select",
+      "group": "basic",
+      "description": "Choose an option in a dropdown (native <select> or a custom list). The option may be given in Turkish; Jev matches it to the page's wording.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "The element, described with the words shown on the page (e.g. \"Save\", \"Price\", \"None under Cartoon or Fantasy Violence\"), or an #id from browser_read such as \"#12\"."
+          },
+          "option": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "option"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "wait_for_user",
+      "group": "basic",
+      "description": "Pause and ask the user to do something by hand in the Handry Chrome window (log in, enter a 2FA code, solve a CAPTCHA, check something). Returns when they press OK, or by itself as soon as the page shows they are done: until_text (words that appear then), until_url (part of the URL after it) or leave_url (part of the URL that goes away, e.g. \"/login\"). Give one of these whenever you can.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "What the user should do, in the language the user speaks with you."
+          },
+          "until_text": {
+            "type": "string"
+          },
+          "until_url": {
+            "type": "string"
+          },
+          "leave_url": {
+            "type": "string"
+          },
+          "timeout_sec": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_press",
+      "group": "basic",
+      "description": "Press a key or key combination in the page, e.g. \"Enter\", \"Escape\", \"Tab\", \"Meta+A\".",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_scroll",
+      "group": "basic",
+      "description": "Scroll the page.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "direction": {
+            "type": "string",
+            "enum": [
+              "down",
+              "up"
+            ]
+          },
+          "pixels": {
+            "type": "number"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_tabs",
+      "group": "basic",
+      "description": "List, switch to or close tabs, or move a tab into its own window (to_window: the page opens again in a new window; typed form input does not come along). tab: number from the list, or words from its title/URL.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "switch",
+              "close",
+              "to_window"
+            ]
+          },
+          "tab": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_screenshot",
+      "group": "basic",
+      "description": "Screenshot of the current tab. Slower and costlier than browser_read; use it only when you need to see the layout or images. marks: true draws each element's #id on it (with the list beside it): then click with \"#id\". A #id is the element itself, not a spot on the screen: the click finds that element even if the page moved, and fails (instead of clicking something else) if it is gone.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "full_page": {
+            "type": "boolean"
+          },
+          "marks": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_wait",
+      "group": "basic",
+      "description": "Wait until some text appears on the page (also field labels and placeholders); returns as soon as it shows. ms: how long at most (default 15 s). Without text it only waits ms (at most 30 s): prefer waiting for a text, a fixed wait is for animations.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "ms": {
+            "type": "number"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "desktop_open_app",
+      "group": "basic",
+      "description": "Open a Mac app or bring it to the front. English or Turkish names work (\"Calculator\", \"Hesap Makinesi\", \"Xcode\"). path opens a file or folder with it, e.g. Visual Studio Code + \"~/Desktop/jev\". The result already shows the new state (front app and window, what changed in it, or a small picture of a window without readable controls): don't call desktop_read or desktop_screenshot just to check it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "File or folder to open with the app (optional)."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "desktop_quit_app",
+      "group": "basic",
+      "description": "Quit a Mac app. If it has unsaved work it shows a \"save changes?\" dialog: read and answer it with desktop_read / desktop_click.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "desktop_read",
+      "group": "basic",
+      "description": "List the controls (#d1, #d2…) and texts of a Mac app's front window (default: the frontmost app). include_menus also lists menu items such as \"File > Save\" (\"Dosya > Kaydet\" on a Turkish Mac).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "include_menus": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "desktop_click",
+      "group": "basic",
+      "description": "Press a button, menu item, checkbox, tab or list row in a Mac app. Describe it with the words the app shows, or use #dN from desktop_read. Menu items are searched when the window has no match. The result already shows the new state (front app and window, what changed in it, or a small picture of a window without readable controls): don't call desktop_read or desktop_screenshot just to check it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string"
+          },
+          "app": {
+            "type": "string",
+            "description": "App name (default: the frontmost app)."
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "desktop_type",
+      "group": "basic",
+      "description": "Type text into a field of a Mac app (target), or without target into whatever has keyboard focus. Typing into a terminal asks the user first. The result already shows the new state (front app and window, what changed in it, or a small picture of a window without readable controls): don't call desktop_read or desktop_screenshot just to check it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string",
+            "description": "Field described with the app's words, or #dN. Omit to type into the focused element."
+          },
+          "app": {
+            "type": "string"
+          },
+          "press_enter": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "desktop_key",
+      "group": "basic",
+      "description": "Send a key combination to the front app (or to app), e.g. \"cmd+s\", \"cmd+shift+n\", \"escape\", \"return\", \"tab\". Combos that quit apps or delete ask the user first. The result already shows the new state (front app and window, what changed in it, or a small picture of a window without readable controls): don't call desktop_read or desktop_screenshot just to check it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "keys": {
+            "type": "string"
+          },
+          "app": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "keys"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "desktop_screenshot",
+      "group": "basic",
+      "description": "Screenshot of the front window (or of app, or the whole screen). Use only when desktop_read is not enough.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "full_screen": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "screen_draw",
+      "group": "basic",
+      "description": "Show the user something on the screen without clicking it: lines appear around it (no pen), with a short label if you give one; the color is picked to stand out from what is under it. shape: \"arrow\" (default; out of the Handry light under the camera notch), \"circle\", \"underline\", \"box\", or \"note\": text (up to about 400 characters) written in a dark box beside the target (with no target, under the notch). What: browser (words on the page or #id from browser_read; the Handry Chrome window comes to the front), desktop (words or #dN from desktop_read; app: which app, it comes to the front), or x and y (pixels of the last desktop_screenshot). note: a few words in the language the user speaks with you (\"buraya bas\", \"press here\"). A drawing goes after seconds (default 5; a note stays as long as its text needs) or as soon as the user clicks or types. Several places: give steps (each { browser | desktop | x, y, app, shape, note, text }) and they come one after another, numbered, each until its seconds are up or the user acts: use this for \"how do I…\" (first here, then here) instead of drawing everything at once. clear: true removes everything. Use it when the user asks where something is or how to do something (\"göster\", \"nereye basayım\", \"show me\", \"where do I click\"), or to point at a mistake; when the user asked you to do the task, do it instead. For \"bu ne / şu ne / burada ne yazıyor / nasıl\" (\"what is this\", \"what does it say here\") about something on the screen, answer with a note next to it (plus a circle or arrow if it helps) and keep your spoken or written reply to one short sentence.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shape": {
+            "type": "string",
+            "enum": [
+              "arrow",
+              "circle",
+              "underline",
+              "box",
+              "note"
+            ]
+          },
+          "browser": {
+            "type": "string"
+          },
+          "desktop": {
+            "type": "string"
+          },
+          "app": {
+            "type": "string"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "note": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "description": "For shape \"note\": the answer to write in the box (one to several sentences, the language the user speaks with you)."
+          },
+          "color": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "violet",
+              "pink",
+              "red",
+              "orange",
+              "yellow",
+              "green",
+              "teal",
+              "blue"
+            ],
+            "description": "auto (default): the color that stands out most on what is under it."
+          },
+          "seconds": {
+            "type": "number"
+          },
+          "steps": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "properties": {
+                "browser": {
+                  "type": "string"
+                },
+                "desktop": {
+                  "type": "string"
+                },
+                "app": {
+                  "type": "string"
+                },
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "shape": {
+                  "type": "string",
+                  "enum": [
+                    "arrow",
+                    "circle",
+                    "underline",
+                    "box",
+                    "note"
+                  ]
+                },
+                "note": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "clear": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "desktop_click_at",
+      "group": "basic",
+      "description": "Click a point of the last desktop_screenshot, for things desktop_read does not list (canvas, games, custom-drawn areas). x and y are pixels of that image. Say in description what is there; risky clicks ask the user. When the result carries a new picture (a window without readable controls), that picture is the last screenshot: use its pixels next; take a new screenshot only when the window changed and no picture came back. The result already shows the new state (front app and window, what changed in it, or a small picture of a window without readable controls): don't call desktop_read or desktop_screenshot just to check it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "description": {
+            "type": "string",
+            "description": "What is at that point, in the app's words (e.g. \"the play button of the first song\")."
+          },
+          "double": {
+            "type": "boolean",
+            "description": "Double-click."
+          },
+          "right": {
+            "type": "boolean",
+            "description": "Right-click (context menu)."
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "description"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "desktop_drag",
+      "group": "basic",
+      "description": "Drag with the mouse and drop, in a Mac app: move a file onto a folder, reorder items, move a clip on a timeline, drag a slider, select a region (rubber band around several icons), draw a line in a canvas. Give each end by name (from / to: the words desktop_read shows, or #dN; the control's centre is used) or by pixels of the last desktop_screenshot (from_x/from_y, to_x/to_y). via: points to pass on the way, in the same pixels (at most 8; for a curve, or to hover a folder until it opens). modifiers: keys held during the drag (alt = copy in Finder). slow: 3× slower, for apps that miss a fast drag. Dropping on the Trash or into another app asks the user. The result already shows the new state (front app and window, what changed in it, or a small picture of a window without readable controls): don't call desktop_read or desktop_screenshot just to check it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "What to drag: its words in the app, or #dN."
+          },
+          "from_x": {
+            "type": "number"
+          },
+          "from_y": {
+            "type": "number"
+          },
+          "to": {
+            "type": "string",
+            "description": "Where to drop it: its words in the app, or #dN."
+          },
+          "to_x": {
+            "type": "number"
+          },
+          "to_y": {
+            "type": "number"
+          },
+          "via": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            },
+            "description": "Waypoints as [x, y] pixels of the last desktop_screenshot, in order (at most 8)."
+          },
+          "modifiers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "alt",
+                "cmd",
+                "shift",
+                "ctrl"
+              ]
+            },
+            "description": "Keys held down during the drag."
+          },
+          "app": {
+            "type": "string",
+            "description": "App name for from / to by name (default: the frontmost app)."
+          },
+          "slow": {
+            "type": "boolean",
+            "description": "3× slower."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "window_arrange",
+      "group": "basic",
+      "description": "Place an app's window on the screen. yer (where): full (tam), left half (sol), right half (sag), top half (ust), bottom half (alt), center (orta); minimize to the Dock (kucult); restore: back where it was before minimizing or placing (geri). With ikinci_uygulama (second app) the two stand side by side (the first left, the second right). With uygulamalar (apps) more than two windows are laid out in a grid (3 columns, 2×2, 3×2…). pencere (window): words from its title when the app has several windows. ekran (display): its number when there are several (1 = the main display). The result already shows the new state (front app and window, what changed in it, or a small picture of a window without readable controls): don't call desktop_read or desktop_screenshot just to check it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "yer": {
+            "type": "string",
+            "enum": [
+              "full",
+              "left",
+              "right",
+              "top",
+              "bottom",
+              "center",
+              "minimize",
+              "restore",
+              "tam",
+              "sol",
+              "sag",
+              "ust",
+              "alt",
+              "orta",
+              "kucult",
+              "geri"
+            ]
+          },
+          "pencere": {
+            "type": "string"
+          },
+          "ikinci_uygulama": {
+            "type": "string"
+          },
+          "uygulamalar": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The other apps to lay out together with app (grid)."
+          },
+          "ekran": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "app"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "desktop_scroll",
+      "group": "basic",
+      "description": "Scroll a Mac app's front window (default: the middle of the window). To scroll one part (a side panel, a list), give x and y of that part in the last desktop_screenshot. The result lists what came into view and what left it. The result already shows the new state (front app and window, what changed in it, or a small picture of a window without readable controls): don't call desktop_read or desktop_screenshot just to check it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "direction": {
+            "type": "string",
+            "enum": [
+              "down",
+              "up",
+              "left",
+              "right"
+            ]
+          },
+          "pixels": {
+            "type": "number",
+            "description": "How far (default 500)."
+          },
+          "app": {
+            "type": "string"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right"
+            ],
+            "description": "Scroll the left or right part of the window (a side list or panel), without a screenshot."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "desktop_windows",
+      "group": "basic",
+      "description": "List the windows of a Mac app (default: the frontmost app), e.g. one VS Code window per project. Windows that are not on screen (on another desktop, or hidden) are listed too, without a number; desktop_focus_window goes to one on another desktop.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "desktop_focus_window",
+      "group": "basic",
+      "description": "Bring one window of an app to the front: its number from desktop_windows, or words from its title (e.g. app \"Visual Studio Code\", window \"jev\"). A window on another desktop (Space) is found too: it goes to that desktop. The result already shows the new state (front app and window, what changed in it, or a small picture of a window without readable controls): don't call desktop_read or desktop_screenshot just to check it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "window": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "window"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "desktop_wait",
+      "group": "basic",
+      "description": "Wait until words appear in an app's front window (as a control, a text or the title), or with gone: true until they disappear. seconds: the most to wait (default 10, up to 120).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "app": {
+            "type": "string"
+          },
+          "seconds": {
+            "type": "number"
+          },
+          "gone": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "files_list",
+      "group": "basic",
+      "description": "List a folder in the home folder, newest first. path: \"~/Desktop/jev\", \"Desktop\", \"Masaüstü\", \"İndirilenler/raporlar\"… Much faster than opening Finder.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "show_hidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "files_search",
+      "group": "basic",
+      "description": "Find files and folders by name (Spotlight) in the home folder or in path.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "files_open",
+      "group": "basic",
+      "description": "Open a file or folder with its default app, or with app (e.g. a folder with \"Visual Studio Code\"). Files that would run as programs ask the user first.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "app": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "files_select",
+      "group": "basic",
+      "description": "Select files and folders in Finder (Finder comes to the front; the folder's window opens if needed; items on the Desktop are selected on the desktop itself), e.g. before the user drags, copies or looks at them. Give paths (a list, all in one folder; \"~\" works), or folder with names, or folder with all: true, or folder with kind \"files\" / \"folders\" (\"masaüstündeki bütün dosyaları seç\": folder \"~/Desktop\", kind \"files\"). Only selects; changes nothing. Home folder only.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "paths": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "folder": {
+            "type": "string"
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "all": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "files",
+              "folders"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "files_move",
+      "group": "basic",
+      "description": "Move or rename files and folders inside the home folder. from: a path or a list of paths; to: a folder to move them into (made if several are moved and it does not exist), or a new name/path for one item (rename). Never overwrites; moving a git project or more than 20 items asks the user first. files_undo turns it back.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "files_trash",
+      "group": "basic",
+      "description": "Throw files or folders away: they go to the Trash (never deleted for good; Finder's \"Put Back\" and files_undo bring them back). A folder or more than 3 items asks the user first. Library, hidden and key folders, the standard folders and the assistant's own project are refused.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "paths": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          }
+        },
+        "required": [
+          "paths"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "mac_action",
+      "group": "basic",
+      "description": "Quick system actions. action: volume (value 0-100), volume_up / volume_down (value = step, default 10), brightness (value 0-100, the built-in screen), brightness_up / brightness_down (value = step, default 10), mute, unmute, play_pause, next_track, previous_track, now_playing, dark_mode (toggle), lock_screen, sleep / restart / shutdown (the Mac, right now, through the Apple menu; restart and shut down show the one-minute macOS question; only when the user asked for it), screenshot (whole screen, saved to the Desktop), notify (value = message), spotify_search (value = song/artist), note (value = note text, title optional).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "volume",
+              "volume_up",
+              "volume_down",
+              "brightness",
+              "brightness_up",
+              "brightness_down",
+              "mute",
+              "unmute",
+              "play_pause",
+              "next_track",
+              "previous_track",
+              "now_playing",
+              "dark_mode",
+              "lock_screen",
+              "sleep",
+              "restart",
+              "shutdown",
+              "screenshot",
+              "notify",
+              "spotify_search",
+              "note"
+            ]
+          },
+          "value": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "memory_search",
+      "group": "basic",
+      "description": "Look in Handry's memory for what the user asks about: the facts it keeps about the user and what was said and done in earlier conversations with Handry (the last 100 chats, with when). Use it for \"dün ne konuşmuştuk\", \"geçen hafta hangi projeyi açtırdım\", \"sana ne demiştim\", or when a request leans on something you don't see in this chat. query: a few key words; days: how far back (default 90).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "days": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "more_tools": {
+    "name": "more_tools",
+    "group": null,
+    "description": "Only everyday tools are listed. more_tools { group } shows another group's tools (name, what it does, arguments) and switches them on for the rest of this session. Groups: browser (more browser: fill many fields, checkboxes, uploads, verify, back, tables, downloads, saved values, CAPTCHA, human-like input, site notes and permissions, open in the user's own browser); logins (logins and secrets: saved passwords, new passwords, 2FA codes, SMS/e-mail codes, login sessions, plain login window); screen (screen and system: running apps, Settings panes, desktops (Spaces), the user's pen marks, watch mode, send to the phone); files (more files: recent files/apps/projects, read a file, new folder, copy, undo, project activity); apps (Spotify, Music, Notes, Reminders, Calendar); timers (do things later or when something happens: schedule, list, cancel); claude (Claude Code sessions in VS Code: list, start a task, write to one); memory (memory: save, list, forget (memory_search is already on)); teaching (teach Handry a finished task, hand a plain command to its fast path, ask Jev). If a tool you were shown isn't callable yet, run it through more_tools { tool, args }.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "group": {
+          "type": "string",
+          "enum": [
+            "browser",
+            "logins",
+            "screen",
+            "files",
+            "apps",
+            "timers",
+            "claude",
+            "memory",
+            "teaching"
+          ]
+        },
+        "tool": {
+          "type": "string",
+          "description": "A tool to run directly (from a group you were shown)."
+        },
+        "args": {
+          "type": "object",
+          "description": "Its arguments."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "groups": {
+    "browser": "more browser: fill many fields, checkboxes, uploads, verify, back, tables, downloads, saved values, CAPTCHA, human-like input, site notes and permissions, open in the user's own browser",
+    "logins": "logins and secrets: saved passwords, new passwords, 2FA codes, SMS/e-mail codes, login sessions, plain login window",
+    "screen": "screen and system: running apps, Settings panes, desktops (Spaces), the user's pen marks, watch mode, send to the phone",
+    "files": "more files: recent files/apps/projects, read a file, new folder, copy, undo, project activity",
+    "apps": "Spotify, Music, Notes, Reminders, Calendar",
+    "timers": "do things later or when something happens: schedule, list, cancel",
+    "claude": "Claude Code sessions in VS Code: list, start a task, write to one",
+    "memory": "memory: save, list, forget (memory_search is already on)",
+    "teaching": "teach Handry a finished task, hand a plain command to its fast path, ask Jev"
+  },
+  "others": [
+    {
+      "name": "browser_fill",
+      "group": "browser",
+      "description": "Fill many form fields in one call: text fields, dropdowns, radio-button questions, checkboxes. fields: {\"Name\": \"Ornek\", \"Price\": \"Free\", \"Cartoon or Fantasy Violence\": \"None\", \"Sign-in required\": \"evet\"}, each field named as the page names it. Jev finds all fields at once; you get a before → after table and, for fields it was not sure about, candidates to fix with #id. Never presses Save or Submit. Prefer it over several browser_type/browser_select calls.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fields": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          }
+        },
+        "required": [
+          "fields"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_check",
+      "group": "browser",
+      "description": "Tick or untick a checkbox, switch or radio button. Does nothing if it is already in the wanted state.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "The element, described with the words shown on the page (e.g. \"Save\", \"Price\", \"None under Cartoon or Fantasy Violence\"), or an #id from browser_read such as \"#12\"."
+          },
+          "checked": {
+            "type": "boolean",
+            "description": "true = tick (default), false = untick."
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_upload",
+      "group": "browser",
+      "description": "Upload a local file through a file field or an upload button.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "The element, described with the words shown on the page (e.g. \"Save\", \"Price\", \"None under Cartoon or Fantasy Violence\"), or an #id from browser_read such as \"#12\"."
+          },
+          "file_path": {
+            "type": "string",
+            "description": "Absolute path or ~/…"
+          }
+        },
+        "required": [
+          "target",
+          "file_path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_fill_secret",
+      "group": "logins",
+      "description": "Type a saved secret (password, demo account password…) into a field. You never see the value. Only works on the sites the user allowed for that secret.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "The element, described with the words shown on the page (e.g. \"Save\", \"Price\", \"None under Cartoon or Fantasy Violence\"), or an #id from browser_read such as \"#12\"."
+          },
+          "secret": {
+            "type": "string",
+            "description": "Name of the saved secret, e.g. \"appstore\"."
+          }
+        },
+        "required": [
+          "target",
+          "secret"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "site_permissions",
+      "group": "browser",
+      "description": "The buttons the user allowed on a site with \"Always on this site\" (\"Bu sitede hep\" in Turkish; asked no more there). Without remove it lists them; remove: a number from the list to ask again. Money, orders, deleting and anything that goes out to other people (send, publish, post, share, invite, submit) are never remembered.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "remove": {
+            "type": "number"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_new_password",
+      "group": "logins",
+      "description": "When signing up or changing a password: makes a strong new password, types it into the given field(s) (password and repeat) and saves it to the Keychain for this site. You never see it; later logins use browser_fill_secret with its name. For a password change give replace: true (the old one is kept as \"<name>-old\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "secret": {
+            "type": "string",
+            "description": "Its name in the Keychain, e.g. \"trello\"."
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Password fields, e.g. [\"Password\", \"Confirm password\"]."
+          },
+          "replace": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "secret",
+          "targets"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "totp_code",
+      "group": "logins",
+      "description": "Make the two-step verification code (TOTP) from a key saved in the vault and type it into a field. You never see the code. secret: the saved TOTP key's name; only works on the sites allowed for that key.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "The element, described with the words shown on the page (e.g. \"Save\", \"Price\", \"None under Cartoon or Fantasy Violence\"), or an #id from browser_read such as \"#12\"."
+          },
+          "secret": {
+            "type": "string",
+            "description": "Name of the saved TOTP key, e.g. \"github-2fa\"."
+          }
+        },
+        "required": [
+          "target",
+          "secret"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_table",
+      "group": "browser",
+      "description": "Read a table on the page as JSON rows (one line per row, keyed by column): DNS records, TestFlight builds, user lists. Works with real tables, ARIA grids and rows drawn with <div>s. which: words from the table's heading or columns when there are several. Good for checking (\"is the ornek record there with the right value?\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "which": {
+            "type": "string"
+          },
+          "max_rows": {
+            "type": "number"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_download",
+      "group": "browser",
+      "description": "Click a download link or button and save the file where it belongs, e.g. google-services.json into \"~/Desktop/myapp/android/app/\" or an App Store Connect .p8 key. save_to: a folder (ending with /) or a full file path inside the home folder; default ~/Downloads/Handry/. Never overwrites: adds a number instead. Returns the path.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "The element, described with the words shown on the page (e.g. \"Save\", \"Price\", \"None under Cartoon or Fantasy Violence\"), or an #id from browser_read such as \"#12\"."
+          },
+          "save_to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_save_value",
+      "group": "browser",
+      "description": "Save a value shown on the page (an API key, a token, an ID) straight to the macOS Keychain (to: \"keychain\", name = its name there) or to a .env file (to: \"env\", name = the variable, env_file = path). A .env inside a git repository must be ignored by git (.gitignore), so the key can't end up on GitHub.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "The element, described with the words shown on the page (e.g. \"Save\", \"Price\", \"None under Cartoon or Fantasy Violence\"), or an #id from browser_read such as \"#12\"."
+          },
+          "to": {
+            "type": "string",
+            "enum": [
+              "keychain",
+              "env"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "Keychain entry name, or the variable name like FIREBASE_API_KEY."
+          },
+          "env_file": {
+            "type": "string",
+            "description": "For to=env: the .env file, e.g. ~/Desktop/myapp/.env"
+          }
+        },
+        "required": [
+          "target",
+          "to",
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_sessions",
+      "group": "logins",
+      "description": "At the start of a task on sites that need a login: is the user logged in to them in the Handry Chrome? sites: domains (\"godaddy.com\", \"appstoreconnect.apple.com\", \"firebase.google.com\") or the exact URLs you will work on. Opens each in a new tab to look (check \"fast\" = cookies only). Tells the user at once which logins are missing, so the work doesn't stop halfway.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sites": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "check": {
+            "type": "string",
+            "enum": [
+              "sure",
+              "fast"
+            ]
+          }
+        },
+        "required": [
+          "sites"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "verification_code",
+      "group": "logins",
+      "description": "Read the newest one-time code the user just got: source \"sms\" = the Messages app on this Mac (iPhone text forwarding must be on; the app that runs Handry needs Full Disk Access, which only the user can grant), source \"gmail\" = the Gmail inbox in the Handry Chrome (the user must be logged in there). Only the code and the sender come back, never other messages. The user is asked first, every time; if they say no, stop. target: also type the code into that field. from: a word of the sender or subject (\"google\", \"github\") to skip other codes. within_min: how fresh (default 5). wait_sec: keep looking for a code that has not arrived yet (up to 90).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "sms",
+              "gmail"
+            ]
+          },
+          "target": {
+            "type": "string",
+            "description": "Page field to type the code into (optional)."
+          },
+          "from": {
+            "type": "string"
+          },
+          "within_min": {
+            "type": "number"
+          },
+          "wait_sec": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "login_window",
+      "group": "logins",
+      "description": "Opens the Handry Chrome profile as an ordinary Chrome window with nothing attached (no debugging port), so the user can sign in by hand to a site that blocks automation: above all Google (\"This browser or app may not be secure\", \"Couldn't sign you in\"). The Handry Chrome is closed first (its tabs go) and comes back by itself afterwards; the login stays in the profile for good. The user presses OK in the dialog when done (or quits that Chrome); Handry closes the window itself. Use it once per site, not on every task. url: the sign-in page (default Google).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Sign-in page to open, default https://accounts.google.com/"
+          },
+          "message": {
+            "type": "string",
+            "description": "What the user should do, in the language the user speaks with you (optional)."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "human_mode",
+      "group": "browser",
+      "description": "Human-like input: the mouse glides along a curve and clicks with a short hold, text is typed key by key, scrolling uses wheel ticks. It is OFF by default because it is slower (a click ~1 s, typing ~0.1 s a character). Turn it ON when a site blocks automation: Google \"This browser or app may not be secure\" / \"Couldn't sign you in\", a bot or CAPTCHA wall right after the login form, \"unusual traffic\", a correct password refused again and again; the tool results warn you when a page looks like that. For a Google/Apple sign-in you may also turn it on before the first try. scope \"site\" (default): the current page's site (or the site you name), remembered until you turn it off. scope \"all\": every browser and desktop action for `minutes` (default 30). on: false turns it off (no scope: everything). Without on it only reports the state. Turn it off again when the blocked part is done.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "on": {
+            "type": "boolean",
+            "description": "true: switch on, false: switch off. Leave out to just see the state."
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "site",
+              "all"
+            ],
+            "description": "site (default) or all. Desktop apps only follow \"all\"."
+          },
+          "site": {
+            "type": "string",
+            "description": "A site such as \"google.com\"; default: the site of the current page."
+          },
+          "minutes": {
+            "type": "number",
+            "description": "For scope all: how long it stays on (default 30, at most 480)."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_back",
+      "group": "browser",
+      "description": "Go back to the previous page.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_verify",
+      "group": "browser",
+      "description": "Quick yes/no check (by Jev) of whether the current page shows something, e.g. \"the changes were saved\".",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "expectation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "expectation"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "browser_solve_captcha",
+      "group": "browser",
+      "description": "Detect and automatically solve a CAPTCHA on the current page. Supports reCAPTCHA v2, hCaptcha, Cloudflare Turnstile, FunCaptcha/Arkose (GitHub uses this), and simple image text CAPTCHAs. Uses the 2captcha.com service (needs CAPTCHA_KEY in .env or stored as \"2captcha-key\" secret), or Claude Vision for image text. Call this when the page shows a CAPTCHA before calling wait_for_user — if it succeeds, no user action needed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "desktop_apps",
+      "group": "screen",
+      "description": "List the running Mac apps and which one is in front.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "settings_open",
+      "group": "screen",
+      "description": "Open a System Settings pane by its name, Turkish or English (\"Bluetooth\", \"Wi-Fi\", \"Ses\", \"Klavye\", \"Gizlilik ve Güvenlik\", \"Displays\") or its id (com.apple.BluetoothSettings). Without a pane, System Settings itself.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pane": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "screen_marks",
+      "group": "screen",
+      "description": "The user's own drawing on the screen (Handry's pen: they circle, underline or point at something and ask \"what is this?\", \"do I click here?\"). Returns each mark (circle, underline, line/arrow, dot, scribble) with where it is (screen points and picture pixels), the app and window under it and the control there (from the accessibility tree), the question they asked with it, and pictures: the screen (or the one window all marks are in) with their lines, the same place without them, and a close-up of each mark. The user's lines are #C6FF00; Handry's own drawings never use that color. Call it first whenever the user refers to what they drew or marked. After it, screen_draw and desktop_click_at take x/y in the pixels of its first picture. previous: 1 = the drawing before the last one (from what was saved; no new pictures).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "previous": {
+            "type": "number"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "screen_watch",
+      "group": "screen",
+      "description": "Watch mode: how often Handry looks at the screen by itself (per_minute 1, 2, 5, 10, 15, 30, 60, 120 or 180, or \"auto\"). With seconds it is a faster look just for this task (at most 180 a minute and 10 minutes, the user's setting stays); without seconds it changes the setting itself (on, per_minute), which you do only when the user asked for that.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "per_minute": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "description": "Times a minute (snapped to 1, 2, 5, 10, 15, 30, 60, 120, 180) or \"auto\"."
+          },
+          "seconds": {
+            "type": "number",
+            "description": "How long the faster look lasts (≤ 600)."
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "phone_send",
+      "group": "screen",
+      "description": "Send something to the user's phone by iMessage, to their own address (notify.imessageTo; never anyone else): text, and/or a screenshot (screenshot \"screen\" = the main display, \"window\" = the front window; app: that app's window). Use it when the user asks to see the screen or a result on the phone (\"ekranı telefonuma at\", \"send the screen to my phone\"), or is writing from the phone.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "screenshot": {
+            "type": "string",
+            "enum": [
+              "screen",
+              "window"
+            ]
+          },
+          "app": {
+            "type": "string",
+            "description": "Screenshot of this app's window."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "desktop_fill_secret",
+      "group": "logins",
+      "description": "Type a saved password into a field of a Mac app (a password field, say); you never see the value. The password is only used in the apps allowed for it (\"app:<app name>\" in its allowed list). Never typed into a terminal.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "The field, in the app's words, or #dN."
+          },
+          "secret": {
+            "type": "string"
+          },
+          "app": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "secret"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "desktop_space",
+      "group": "screen",
+      "description": "Desktops (Spaces: what a three-finger swipe moves between). Without direction or to it lists each display's desktops and which one is shown. direction \"left\" / \"right\" (steps) or to (a desktop number, 1 = leftmost) moves a display's desktops (display: its number from the list; default the main display) and checks that it really moved. To reach a window on another desktop use desktop_focus_window: it finds the desktop by itself. desktop_read and desktop_windows only see the desktops that are shown.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "direction": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right"
+            ]
+          },
+          "steps": {
+            "type": "number",
+            "description": "How many desktops to move (default 1)."
+          },
+          "to": {
+            "type": "number",
+            "description": "Desktop number to show (1 = the leftmost)."
+          },
+          "display": {
+            "type": "number",
+            "description": "Display number from the list (default: the main display)."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "files_recent",
+      "group": "files",
+      "description": "What was used lately. kind: files (opened files), apps (used apps) or projects (folders worked on in VS Code or with Claude Code, and which are open in VS Code). days: how far back (default 7).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "files",
+              "apps",
+              "projects"
+            ]
+          },
+          "days": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "files_read",
+      "group": "files",
+      "description": "Read a text file (also Word, RTF, HTML). Password and key files are refused, and secrets in the text are masked.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "open_in_browser",
+      "group": "browser",
+      "description": "Open a web address in one of the user's own browsers (Safari, Google Chrome, Arc, Firefox…), in a new tab, when the user is working there or names it (\"Safari'de YouTube'u aç\"). Handry can't read or click pages there with the browser_* tools (those work in Handry's own Chrome: browser_open); use the desktop_* tools on that browser instead. app: the browser's name (default: the default browser).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "app": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "files_make_folder",
+      "group": "files",
+      "description": "Make a new folder (inside the home folder), e.g. \"~/Desktop/Invoices 2026\", \"Desktop/New\" or \"Masaüstü/Yeni\".",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "files_copy",
+      "group": "files",
+      "description": "Copy files and folders inside the home folder (from: a path or a list; to: a folder, or a new path for one item). Never overwrites; big copies ask the user first. files_undo removes the copies (to the Trash).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "files_undo",
+      "group": "files",
+      "description": "Turn the last file change (new folder, move, rename, copy, to the Trash) back. Call it again for the one before.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "project_activity",
+      "group": "files",
+      "description": "What was done in a project folder: git branch, recent commits and uncommitted changes, plus the recent Claude Code sessions there (title, the user's requests, Claude's last answer). Use it for \"what did we do in X\" instead of opening VS Code's Claude panel.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "sessions": {
+            "type": "number",
+            "description": "How many recent Claude Code sessions (default 3)."
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spotify_play",
+      "group": "apps",
+      "description": "Play on the Spotify app: the top search result for what (a song, artist, album or playlist name), or liked: true for the user's Liked Songs. Verifies that it plays.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "what": {
+            "type": "string"
+          },
+          "liked": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "music_play",
+      "group": "apps",
+      "description": "Play a playlist, song, artist or album from the Apple Music (Müzik) library by name.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "notes_add",
+      "group": "apps",
+      "description": "Add a note to Apple Notes (Notlar). title is optional; the note starts with it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "notes_find",
+      "group": "apps",
+      "description": "Find notes in Apple Notes whose title or text contains query; returns their text.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "reminders_add",
+      "group": "apps",
+      "description": "Add a reminder (Anımsatıcılar). due: local date and time as \"YYYY-MM-DDTHH:MM\" (work it out from today's date for \"yarın 9'da\", \"cuma\", \"tomorrow at 9\", \"on Friday\"…); list: a list name (default list if empty).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "due": {
+            "type": "string"
+          },
+          "list": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "reminders_list",
+      "group": "apps",
+      "description": "List the open (not completed) reminders with their due dates.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "calendar_events",
+      "group": "apps",
+      "description": "Calendar events: from = days after today (0 today, 1 tomorrow), days = how many days (default 1). Repeating events may be missing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "number"
+          },
+          "days": {
+            "type": "number"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "calendar_add",
+      "group": "apps",
+      "description": "Add an event to the calendar. start: local \"YYYY-MM-DDTHH:MM\"; minutes: length (default 60); calendar: its name (first writable one if empty).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string"
+          },
+          "minutes": {
+            "type": "number"
+          },
+          "calendar": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "start"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "schedule_task",
+      "group": "timers",
+      "description": "Do something later or when something happens; Handry runs it by itself, also after this conversation ends (never wait inside a task for this). action: lock / sleep / restart / shutdown (the Mac; restart and shutdown get a countdown the user can cancel), remind (text = what to say), command (text = a Handry command run then, e.g. \"Spotify'ı durdur\", \"pause Spotify\"). When: in_minutes, or at = local \"HH:MM\" or \"YYYY-MM-DDTHH:MM\"; and/or until = a condition Handry checks every every_minutes without an LLM: {claude_done: true} (the Claude Code sessions working now, e.g. in VS Code; sessions = names or projects to pick some), {app, contains | expect | closed: true} (a Mac app's window: a text shows up, Jev judges expect, or the app has quit), {page, contains | expect} (a Handry Chrome tab, by words in its title or address). said = the user's words.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "lock",
+              "sleep",
+              "restart",
+              "shutdown",
+              "remind",
+              "command"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "in_minutes": {
+            "type": "number"
+          },
+          "at": {
+            "type": "string"
+          },
+          "until": {
+            "type": "object",
+            "properties": {
+              "claude_done": {
+                "type": "boolean"
+              },
+              "sessions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "app": {
+                "type": "string"
+              },
+              "page": {
+                "type": "string"
+              },
+              "contains": {
+                "type": "string"
+              },
+              "expect": {
+                "type": "string"
+              },
+              "closed": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
+          "every_minutes": {
+            "type": "number"
+          },
+          "countdown_sec": {
+            "type": "number"
+          },
+          "said": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "scheduled_tasks",
+      "group": "timers",
+      "description": "List the waiting scheduled tasks and watches (with their ids and what Handry saw at the last check).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "cancel_scheduled",
+      "group": "timers",
+      "description": "Cancel a scheduled task or watch by its id, or all of them (all: true). Also stops a shutdown countdown.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "all": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "claude_sessions",
+      "group": "claude",
+      "description": "The Claude Code sessions running on this Mac (VS Code, terminal, Claude app): name, project and state (working, waiting for the user's answer, or finished and idle).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "claude_start",
+      "group": "claude",
+      "description": "Start Claude Code on a task where the user can watch it: the project's VS Code window comes to the front, a new Claude tab opens with the task in its message box, and Handry presses Send (never a hidden background run). project: a folder path or the name of a recent project (\"jev\"; without it the VS Code window in front, or the most recent project). task: what to tell Claude, in the user's words (without a task only a new, empty Claude tab opens). notify (default true): when it is done or needs an answer, the user hears it on the Handry bar and by iMessage, with Claude's last answer. If it fails (VS Code asks \"Allow … to open this URI?\", the text didn't reach the message box, \"Session is already open\"), tell the user what happened and stop: never click VS Code's question yourself (Open is the user's decision), never type the task or press Send with the desktop tools, and don't call it again for the same task.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "task": {
+            "type": "string"
+          },
+          "notify": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "claude_send",
+      "group": "claude",
+      "description": "Write to a Claude Code session open in VS Code (claude_sessions lists them): an answer to its question or the next task. Its tab comes to the front, the text goes into its message box and Handry presses Send. session: its name, project or id. notify as in claude_start. If it fails, say so and stop, as with claude_start (no clicking or typing by hand, no second try, no new session instead).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "notify": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "session",
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "memory_save",
+      "group": "memory",
+      "description": "Keep a lasting fact about the user in Handry's memory on this Mac, so every later conversation starts knowing it: who they are, what they like, their projects and people, how they want things done (\"kısa cevap ister\", \"perfume-mobil müşteri işi, Flutter\"). One short sentence per fact, in the user's language. Save when the user asks you to remember something, and when you learn something about them that will matter again; not one-off commands, never passwords or codes. A fact that says the same as an old one replaces it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "memory_list",
+      "group": "memory",
+      "description": "Everything Handry keeps in its memory about the user (the facts, newest last).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "memory_forget",
+      "group": "memory",
+      "description": "Remove facts from Handry's memory: what: a few words of the fact (the best matches go), or \"hepsi\" for everything. Only when the user asks.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "what": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "what"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "handry_do",
+      "group": "teaching",
+      "description": "Hand one plain command to Handry itself, in Turkish or English: its fast path (volume and brightness with amounts, music, open/quit an app, open a site, a folder, a project or a Settings pane, open a folder with an app, a new Claude tab in VS Code, move between desktops, window and tab keys, type a given text, press a named button in the front app, search, Spotify play, notes, calendar, reminders, and a sentence of several of these), its learned tasks and saved recipes do it in 0.1-3 s without an LLM. It never thinks for you: if the command needs planning it answers so, and you do it with the other tools.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "What the user would say to Handry, e.g. \"sesi yüzde 30 yap\", \"Spotify'da Tarkan çal\", \"set the volume to 30%\", \"play Tarkan on Spotify\"."
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "handry_teach",
+      "group": "teaching",
+      "description": "Teach Handry the task you just finished in this session, so next time it runs without an LLM in 1-3 s when the user says it (in the Handry bar, by voice or via handry_do). command: how the user would ask for it, in their words, e.g. \"ornek alan adına A kaydı ekle, değeri 203.0.113.10\" or \"add an A record to the ornek domain, value 203.0.113.10\". Details in it (names, values) become variables. Call it right after a task the user may want again. It learns this session's actions since the last handry_teach; if the session did other work before this task, give last_steps (how many of the latest successful actions belong to the task).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "last_steps": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "site_note",
+      "group": "browser",
+      "description": "Leave a note about a website for next time, when you learned something that wasn't obvious (where a setting hides, how a menu opens, what to click first). The notes come back whenever that site is opened or read. site: defaults to the current page. Without note it lists the site's notes; remove: a note's number to delete it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string"
+          },
+          "site": {
+            "type": "string"
+          },
+          "remove": {
+            "type": "number"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jev_ask",
+      "group": "teaching",
+      "description": "Ask Jev (TypeSafe System One) for typed judgments directly: fast (~0.3 s) and cheap. Good for many small mechanical judgments (classify each item, yes/no checks) instead of reasoning through each yourself. questions: {id: {type: \"choice\"|\"noul\"|\"score\", instructions, criteria}}; reference state fields in instructions with backticks, e.g. `ticket.text`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "object"
+          },
+          "questions": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "state",
+          "questions"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

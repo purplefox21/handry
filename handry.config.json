@@ -1,0 +1,200 @@
+{
+  "language": "auto",
+  "captcha": {
+    "key": "",
+    "maxWaitSec": 120
+  },
+  "jev": {
+    "enabled": "auto",
+    "model": "jev-latest",
+    "autoThreshold": 0.85,
+    "minTop": 0.6,
+    "minMargin": 0.4,
+    "maxChoices": 250
+  },
+  "browser": {
+    "chromePath": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "cdpPort": 9333,
+    "profileDir": "~/.jevis/chrome-profile",
+    "maxElements": 400,
+    "maxTextChars": 4000
+  },
+  "codes": {
+    "ask": true,
+    "withinMin": 5,
+    "smsDb": "~/Library/Messages/chat.db",
+    "gmailUrl": "https://mail.google.com/mail/u/0/#inbox"
+  },
+  "confirm": {
+    "enabled": true,
+    "riskThreshold": 0.5,
+    "kindCheck": true,
+    "timeoutSec": 120,
+    "remote": true,
+    "remoteAfterSec": 20,
+    "remoteTimeoutSec": 600,
+    "noAskKeepsMoney": true,
+    "keywords": [
+      "submit",
+      "send",
+      "publish",
+      "pay",
+      "purchase",
+      "buy",
+      "place order",
+      "add for review",
+      "submit for review",
+      "release this version",
+      "gönder",
+      "yayınla",
+      "öde",
+      "satın al",
+      "sipariş ver",
+      "delete app",
+      "delete account",
+      "empty trash",
+      "hesabı sil",
+      "çöp sepetini boşalt"
+    ],
+    "alwaysAsk": [],
+    "neverAsk": [],
+    "sites": {},
+    "keywordFloor": 0.3,
+    "softKeywords": [
+      "delete",
+      "remove",
+      "sil",
+      "kaldır"
+    ]
+  },
+  "guard": {
+    "injectionScan": true,
+    "injectionThreshold": 0.7,
+    "waitForUserTimeoutSec": 900
+  },
+  "notify": {
+    "imessageTo": "",
+    "imessageAfterSec": 60,
+    "speak": true
+  },
+  "phone": {
+    "commands": true
+  },
+  "overlay": {
+    "confirmHighlight": true,
+    "numberCandidates": true
+  },
+  "eyes": {
+    "beamSdk": "",
+    "scale": 1,
+    "errorPt": 45,
+    "radius": 120,
+    "fixationPt": 55,
+    "fixationMs": 150,
+    "learn": true
+  },
+  "computer": {
+    "enabled": true,
+    "refreshHours": 6,
+    "browser": true
+  },
+  "learn": {
+    "enabled": true,
+    "max": 60
+  },
+  "server": {
+    "port": 4263
+  },
+  "talker": {
+    "enabled": true,
+    "model": "claude-haiku-4-5",
+    "act": true,
+    "maxTurns": 40,
+    "idleMinutes": 15
+  },
+  "pilot": {
+    "enabled": true,
+    "model": "claude-sonnet-5-5",
+    "effort": "low",
+    "maxTurns": 150,
+    "maxContextTokens": 70000,
+    "idleMinutes": 30,
+    "firstEventSec": 8,
+    "sight": "auto"
+  },
+  "eye": {
+    "enabled": true,
+    "model": "claude-haiku-4-5",
+    "frameMax": 1000,
+    "timeoutSec": 8,
+    "quietActions": true
+  },
+  "watcher": {
+    "enabled": true,
+    "model": "claude-haiku-4-5",
+    "minGapMs": 1200,
+    "everySeconds": 20,
+    "minutes": 10,
+    "maxLooks": 300,
+    "rotateEvery": 15,
+    "frameMax": 768
+  },
+  "brain": {
+    "default": "claude-code",
+    "toolset": "basic",
+    "maxSteps": 40,
+    "session": {
+      "maxContextTokens": 60000,
+      "idleMinutes": 30
+    },
+    "providers": {
+      "claude-code": {
+        "model": "claude-sonnet-5-5",
+        "smallModel": "",
+        "effort": "low",
+        "lean": true,
+        "models": [
+          "claude-sonnet-5-5",
+          "claude-opus-5-5"
+        ],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
+      },
+      "anthropic": {
+        "model": "claude-sonnet-5-5"
+      },
+      "openai": {
+        "baseURL": "https://api.openai.com/v1",
+        "apiKeyEnv": "OPENAI_API_KEY",
+        "model": ""
+      },
+      "ollama": {
+        "baseURL": "http://127.0.0.1:11434/v1",
+        "apiKeyEnv": "",
+        "model": ""
+      },
+      "codex": {},
+      "google": {
+        "models": {
+          "fast": "gemini-4-hydrogen-low",
+          "strong": "gemini-4-hydrogen-high"
+        },
+        "effort": ""
+      }
+    }
+  },
+  "voice": {
+    "model": "~/.jevis/models/ggml-large-v3-turbo-q5_0.bin",
+    "language": "auto",
+    "ttsVoice": "Yelda",
+    "ttsVoiceEn": "Samantha",
+    "maxSpokenChars": 320,
+    "confirmations": false,
+    "instant": true,
+    "recordSeconds": 6
+  }
+}
