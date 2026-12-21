@@ -18,7 +18,9 @@ import { APP_NAME } from '../core/brand.js';
 import { T } from '../core/i18n.js';
 import { rememberMenus, soundKey, soundsLike } from '../core/computer.js';
 import * as overlay from './overlay.js';
-import { fold, nameScore } from '../core/nojev.js';
+import { fold, nameScore, isGenericLabel } from '../core/nojev.js';
+import { isDirect } from '../guard/direct.js';
+import * as userYield from '../core/yield.js';
 
 const execFileAsync = promisify(execFile);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -27,14 +29,56 @@ const clean = s => String(s ?? '').replace(/[‎‏‪-‮]/g, '').replace(/\s+/
 
 const HELPER = path.join(ROOT, 'bin', 'jevis-ax');
 const SOURCE = path.join(ROOT, 'hands', 'ax-helper', 'main.swift');
+let helperPath = HELPER; // tests run a stand-in program instead (_useHelperPath); never set from outside the process
 
 // Typing here runs shell commands, so the user sees the text first.
 const SHELL_APPS = new Set(['com.apple.Terminal', 'com.googlecode.iterm2', 'dev.warp.Warp-Stable', 'com.github.wez.wezterm', 'net.kovidgoyal.kitty', 'co.zeit.hyper', 'io.alacritty', 'com.mitchellh.ghostty']);
-export const DANGEROUS_KEYS = new Set(['cmd+q', 'cmd+option+escape', 'cmd+alt+escape', 'cmd+option+esc', 'cmd+alt+esc', 'cmd+shift+delete', 'cmd+delete', 'cmd+shift+q', 'ctrl+cmd+q', 'cmd+ctrl+q', 'cmd+option+shift+q']);
+
+// Key combos are compared as sets of parts, not as strings: "shift+cmd+q", "command+q", "⌘q", "Cmd + Backspace" and
+// "cmd+option+shift+delete" are the same keys as "cmd+q" and "cmd+delete".
+const MOD_NAMES = { cmd: 'cmd', command: 'cmd', meta: 'cmd', super: 'cmd', '⌘': 'cmd', alt: 'option', option: 'option', opt: 'option', '⌥': 'option', ctrl: 'ctrl', control: 'ctrl', '⌃': 'ctrl', shift: 'shift', '⇧': 'shift', fn: 'fn' };
+const KEY_NAMES = { backspace: 'delete', del: 'delete', forwarddelete: 'delete', '⌫': 'delete', '⌦': 'delete', esc: 'escape', '⎋': 'escape', enter: 'return', '↩': 'return', '⏎': 'return' };
+
+/** "Shift + Command + Q" → { mods: Set(cmd, shift), key: 'q' }: aliases folded (command/⌘/meta, option/alt/⌥, control/ctrl/⌃, shift/⇧, delete/backspace, escape/esc, return/enter), order-independent. */
+export function parseCombo(combo) {
+  let s = String(combo ?? '').toLowerCase().replace(/\s+/g, '');
+  const mods = new Set();
+  while (s && MOD_NAMES[s[0]] && !/[a-z0-9]/.test(s[0])) { mods.add(MOD_NAMES[s[0]]); s = s.slice(1); } // ⌘q, ⌘⇧q
+  const keys = [];
+  const plus = s.endsWith('+') ? s.slice(0, -1).split('+').concat('+') : s.split('+'); // "cmd++" is cmd and the plus key
+  for (const part of plus) {
+    if (!part) continue;
+    if (MOD_NAMES[part]) mods.add(MOD_NAMES[part]);
+    else keys.push(KEY_NAMES[part] || part);
+  }
+  return { mods, key: keys.join('+') };
+}
+
+// What quits an app, logs out, force-quits or deletes: key + the modifiers it needs. Shift or option added on top still counts.
+const DANGEROUS_COMBOS = [
+  { mods: ['cmd'], key: 'q' },
+  { mods: ['cmd', 'option'], key: 'escape' },
+  { mods: ['cmd'], key: 'delete' },
+  { mods: ['ctrl', 'cmd'], key: 'q' }
+];
+export const DANGEROUS_KEYS = new Set(['cmd+q', 'cmd+option+escape', 'cmd+delete', 'ctrl+cmd+q']); // the base combos (the check is isDangerousCombo)
+
+/** Quits an app, logs out, force-quits or deletes? Compared as normalised sets; adding shift or option changes nothing. */
+export function isDangerousCombo(combo) {
+  const { mods, key } = parseCombo(combo);
+  return DANGEROUS_COMBOS.some(d => d.key === key && d.mods.every(m => mods.has(m)) && [...mods].every(m => d.mods.includes(m) || m === 'shift' || m === 'option'));
+}
+
+// Mail and chat apps (bundle ids): Return or ⌘Return there sends what is typed.
+const SEND_APPS = new Set([
+  'com.apple.mail', 'com.microsoft.Outlook', 'com.apple.MobileSMS', 'com.tinyspeck.slackmacgap', 'net.whatsapp.WhatsApp', 'desktop.WhatsApp',
+  'ru.keepcoder.Telegram', 'org.telegram.desktop', 'com.hnc.Discord', 'com.microsoft.teams', 'com.microsoft.teams2', 'org.whispersystems.signal-desktop'
+]);
+export const isSendApp = bundleId => SEND_APPS.has(String(bundleId || '')) || /^com\.readdle\./.test(String(bundleId || '')); // Spark: com.readdle.*
 
 /** Compiles the Swift helper on first use (and after the source changes). */
 export function ensureHelper() {
-  if (PACKAGED) return; // the downloaded app brings it, built
+  if (PACKAGED || helperPath !== HELPER) return; // the downloaded app brings it, built
   const stale = !fs.existsSync(HELPER) || fs.statSync(HELPER).mtimeMs < fs.statSync(SOURCE).mtimeMs;
   if (!stale) return;
   fs.mkdirSync(path.dirname(HELPER), { recursive: true });
@@ -90,6 +134,8 @@ async function axWithin(timeout, ...args) {
   args = args.map(String);
   const human = desktopHumanOn();
   const use = mouseUse(args, human);
+  const inputKind = userYield.inputKind(args[0]);
+  if (inputKind) userYield.signalInput(inputKind === 'press' ? 'key' : inputKind, timeout); // the app listens to the user's own mouse and keys meanwhile
   let signal = null;
   if (use) {
     const at = Date.now();
@@ -108,22 +154,107 @@ async function axWithin(timeout, ...args) {
   } finally {
     // done sooner than allowed for: the pointer goes 1.2 s after the action
     if (signal) writeMouseSignal({ ...signal, until: Math.min(signal.until, Date.now() + 1200) });
+    if (inputKind) userYield.signalInput(inputKind === 'press' ? 'key' : inputKind, 0);
   }
 }
+
+/** Helper commands that type, drag or glide: the emergency stop ends them mid-way (see watchStop). */
+const LONG_INPUT = new Set(['type', 'setvalue', 'drag']);
+const STOPPABLE = new Set(['type', 'setvalue', 'drag', 'glide', 'scroll']);
+
+/** Was the emergency stop written (the STOP file's time) at or after `since`? The helper asks the same of its own start. */
+function stopWrittenSince(since) {
+  try { return fs.statSync(path.join(HOME, 'STOP')).mtimeMs >= since - 50; } catch { return false; }
+}
+
+/** The error for an answer the helper gave with a code that needs a text in the user's language. */
+function helperError(out) {
+  switch (out.code) {
+    case 'STOPPED': {
+      const typed = out.typed !== undefined ? T(` ${out.total} karakterin ${out.typed}'i yazılmıştı.`, ` ${out.typed} of ${out.total} characters had been typed.`) : '';
+      if (out.reason === 'user') return userYield.tookOverError(out); // the user touched the mouse or keyboard (core/yield.js)
+      return out.reason === 'stop'
+        ? new JevisError('STOPPED', T('Kullanıcı acil durdurma yaptı.', 'The user pressed the emergency stop.') + typed)
+        : new JevisError('STOPPED', T('İş iptal edildi; yazma ya da sürükleme yarıda kesildi.', 'The job was cancelled; typing or dragging was cut off.') + typed);
+    }
+    case 'FRONT_CHANGED':
+      return new JevisError('FRONT_CHANGED', T(`Yazma durduruldu: öndeki uygulama değişti (${out.front}); ${out.total} karakterin ${out.typed}'i yazıldı, kalanı gönderilmedi.`, `Typing stopped: another app came to the front (${out.front}); ${out.typed} of ${out.total} characters were typed, the rest was not sent.`), { typed: out.typed, total: out.total, front: out.front });
+    case 'BAD_KEY':
+      if (out.layout) return new JevisError('BAD_KEY', T(`"${out.key}" karakterini ${out.layout} klavye düzeni üretemiyor; ${out.combo} basılmadı.`, `The ${out.layout} keyboard layout can't type "${out.key}"; ${out.combo} was not pressed.`));
+      return null;
+    default: return null;
+  }
+}
+
+export { helperError as _helperError }; // tests
+export { axWithin as _axWithin }; // tests
+export function _useHelperPath(p) { helperPath = p || HELPER; } // tests: a stand-in program in a temp folder
 
 async function axRun(timeout, args, human) {
   if (fakeHelper) return fakeHelper(args);
   ensureHelper();
+  const startedAt = Date.now();
+  let watcher = null;
+  let stopped = false;
+  let yielded = false;
+  // the user's own short command ("aşağı kaydır" with a hand on the mouse) is not cut; typing and dragging are, whoever asked
+  const yields = userYield.enabled() && !(isDirect() && !LONG_INPUT.has(args[0]));
   try {
-    // human input (gliding pointer, key-by-key typing) only when human_mode says so
-    const env = { ...process.env, JEVIS_HUMAN: human ? '1' : '0' };
-    const { stdout } = await execFileAsync(HELPER, args, { timeout, maxBuffer: 20 * 1024 * 1024, env });
+    // human input (gliding pointer, key-by-key typing) only when human_mode says so; JEVIS_HOME: the helper's own files
+    // (the STOP file it looks at, the accessibility switches it records) are in the same Handry folder as here
+    const env = { ...process.env, JEVIS_HUMAN: human ? '1' : '0', JEVIS_HOME: HOME, JEVIS_YIELD: yields ? 'on' : 'off' };
+    const run = execFileAsync(helperPath, args, { timeout, maxBuffer: 20 * 1024 * 1024, env });
+    // the helper looks at the STOP file between its own steps; this ends it sooner when it is stuck in one
+    if (STOPPABLE.has(args[0])) {
+      watcher = setInterval(() => {
+        if (!stopped && stopWrittenSince(startedAt)) { stopped = true; try { run.child.kill('SIGTERM'); } catch {} }
+        else if (yields && !stopped && !yielded && userYield.touchedSince(startedAt)) { yielded = true; try { run.child.kill('SIGTERM'); } catch {} } // the user's touch: the same, but not the emergency stop
+      }, 120);
+    }
+    const { stdout } = await run;
     return JSON.parse(stdout);
   } catch (err) {
     let out = null;
     try { out = JSON.parse(err.stdout); } catch {}
+    if (yielded && !stopped && (!out?.code || out.code === 'STOPPED')) throw userYield.tookOverError(out || {});
+    const known = out?.code && helperError(out);
+    if (known) throw known;
+    if (stopped) throw new JevisError('STOPPED', T('Kullanıcı acil durdurma yaptı.', 'The user pressed the emergency stop.'));
     if (out?.error) throw new JevisError(out.code || 'DESKTOP', out.error);
     throw new JevisError('DESKTOP', T(`Masaüstü yardımcısı hata verdi: ${err.message}`, `The desktop helper failed: ${err.message}`));
+  } finally {
+    if (watcher) clearInterval(watcher);
+  }
+}
+
+/**
+ * Presses a control (helper `press`). A control without an accessibility press is clicked with the real mouse, which
+ * the helper refuses when another app's window covers it (NOT_FRONT): the app is brought forward once and the press
+ * tried again, with the same arguments (the expectation about the control's name is checked again).
+ */
+async function pressControl(...args) {
+  try {
+    return await ax('press', ...args);
+  } catch (err) {
+    const i = args.map(String).indexOf('--pid');
+    if (err?.code !== 'NOT_FRONT' || i < 0) throw err;
+    await ax('activate', '--pid', args[i + 1]).catch(() => {});
+    await sleep(300);
+    return ax('press', ...args);
+  }
+}
+
+/**
+ * The accessibility switches Handry turned on in other apps (Electron / Chromium; the helper keeps ax-switched.json)
+ * are turned back off for processes that are still the same ones. The app server calls it when it exits; it is quick
+ * (nothing to do when the file is not there) and never throws.
+ */
+export function restoreAccessSwitches() {
+  try {
+    if (fakeHelper || !fs.existsSync(path.join(HOME, 'ax-switched.json')) || !fs.existsSync(HELPER)) return null;
+    return JSON.parse(execFileSync(HELPER, ['axrestore'], { timeout: 4000, env: { ...process.env, JEVIS_HOME: HOME } }).toString());
+  } catch {
+    return null;
   }
 }
 
@@ -267,8 +398,10 @@ export async function read({ app, menus = false, remember = true, onlyMenus = fa
   // the app's menu items were read anyway: what Handry knows about this Mac keeps their names (core/computer.js)
   if (menus) { try { rememberMenus(tree.app, tree.bundleId, elements.filter(e => e.role === 'MenuItem' && e.name).map(e => e.name)); } catch {} }
   // The window's texts are kept too: a later #dN click shows them to the risk check ("Bu belgeyi tutmak istiyor musunuz?").
-  if (remember) saveState({ desktop: { pid: tree.pid, app: tree.app, window: tree.window, texts: tree.texts.map(clean).filter(Boolean).slice(0, 12), ids: Object.fromEntries(elements.map(e => [e.id, { path: e.path, name: e.name, frame: { x: e.x, y: e.y, w: e.w, h: e.h }, ...(e.role === 'SeenText' ? { seen: true, ...(e.words ? { words: e.words } : {}) } : {}) }])) } });
+  const dialog = Boolean(tree.dialog) || looksLikeDialog({ window: tree.window, texts: tree.texts.map(clean), elements });
+  if (remember) saveState({ desktop: { pid: tree.pid, app: tree.app, window: tree.window, dialog, texts: tree.texts.map(clean).filter(Boolean).slice(0, 12), ids: Object.fromEntries(elements.map(e => [e.id, { path: e.path, name: e.name, role: e.role, ...(e.ctx ? { ctx: e.ctx } : {}), ...(e.dialog ? { dialog: true } : {}), frame: { x: e.x, y: e.y, w: e.w, h: e.h }, ...(e.role === 'SeenText' ? { seen: true, ...(e.words ? { words: e.words } : {}) } : {}) }])) } });
   return {
+    dialog,
     app: tree.app,
     pid: tree.pid,
     bundleId: tree.bundleId,
@@ -287,6 +420,45 @@ const seenNote = () => T(
 
 /** Window controls a hand can use: named or with a value, not the menu bar. */
 const usableCount = elements => elements.filter(e => !/^Menu/.test(e.role || '') && e.role !== 'SeenText' && (clean(e.name) || (e.value !== undefined && e.value !== ''))).length;
+
+// ---------------------------------------------------------------------------
+// A button in a sheet, dialog or alert is judged with what the dialog says ("Bu raporu silmek istiyor musunuz?" +
+// "Tamam"). Only from the tree that was already read (no extra read): a window that looks like an alert (no title or a
+// dialog's title, a few controls, a few texts) or a generic "yes" button ("Tamam", "OK", "Devam") in any window; a
+// helper that marks a control as inside a sheet (element.dialog) is believed. A button that backs out (Vazgeç, İptal,
+// Hayır, Kapat, Geri, Cancel, No, Close, Back…) is not judged by it.
+// ---------------------------------------------------------------------------
+
+const BACK_OUT = new Set(['vazgec', 'iptal', 'hayir', 'kapat', 'geri', 'simdi degil', 'cancel', 'no', 'close', 'back', 'dismiss', 'not now', 'later', 'sonra', 'tamam degil']);
+const DIALOG_TITLE = /^(?:uyarı|uyari|alert|dialog|diyalog|sheet|onay|confirm\w*|warning|dikkat|soru|question)\b/iu;
+
+/** A back-out button: it only closes the question. */
+export function isBackOut(name) {
+  const f = fold(name);
+  return Boolean(f) && (BACK_OUT.has(f) || BACK_OUT.has(f.split(' ')[0]) || /^(?:no|hayir) /.test(f));
+}
+
+/** Does this read window look like an alert or a dialog? { window, texts, elements } (controls named as read). */
+export function looksLikeDialog({ window = '', texts = [], elements = [] } = {}) {
+  const buttons = usableCount(elements);
+  const t = texts.filter(Boolean).length;
+  if (!t || buttons > 8 || t > 10) return false;
+  return !clean(window) || DIALOG_TITLE.test(clean(window));
+}
+
+/**
+ * What the dialog around a pressed button says, or ''. win: { window, texts, dialog } from a read; el: { name, role, ctx, dialog }.
+ * Only for a button that is not a back-out one, in a window that looks like a dialog (or marked so by the helper), or whose
+ * name only says yes.
+ */
+export function dialogTextFor(win, el) {
+  if (!win || !el || isBackOut(el.name)) return '';
+  if (el.role && !/^(?:Button|DefaultButton|MenuButton|PopUpButton)$/.test(el.role)) return '';
+  if (!(win.dialog || el.dialog || isGenericLabel(el.name))) return '';
+  const say = [el.ctx, ...(win.texts || [])].map(clean).filter(Boolean);
+  const out = [...new Set(say)].join(' · ');
+  return out.slice(0, 600);
+}
 
 // ---------------------------------------------------------------------------
 // Seen text: the words in a window that has no control list (Steam's page, games, canvases), read from a picture of
@@ -528,7 +700,7 @@ async function resolve(target, purpose, { app, withRisk = false } = {}) {
       if (purpose !== 'click') throw new JevisError('BAD_ARGS', T(`#${id[1]} ekrandaki bir yazı; ona sadece tıklanır.`, `#${id[1]} is a word on the screen; it can only be clicked.`));
       return seenTarget({ ...entry.frame, name: entry.name }, { pid: saved.pid, app: saved.app, bundleId: front.bundleId, items: [] }, { confidence: 1, risk, ms: 0 });
     }
-    return { path: entry.path, name: entry.name, expect: entry.name, role: '', pid: saved.pid, bundleId: front.bundleId, context: saved.texts || [], frame: entry.frame, pick: { confidence: 1, risk, ms: 0 } };
+    return { path: entry.path, name: entry.name, expect: entry.name, role: '', pid: saved.pid, bundleId: front.bundleId, context: saved.texts || [], dialogText: dialogTextFor(saved, entry), frame: entry.frame, pick: { confidence: 1, risk, ms: 0 } };
   }
 
   // The window first; its menus too when the window has no confident match
@@ -554,7 +726,7 @@ async function resolve(target, purpose, { app, withRisk = false } = {}) {
     const alternatives = pick.alternatives.filter(a => a.index !== null).map(a => ({ id: r.elements[a.index].id, label: labels[a.index], p: pct(a.p), name: r.elements[a.index].name, frame: candFrame(r.elements[a.index]) }));
     if (pick.index !== null && jev.isConfident(pick)) {
       const el = r.elements[pick.index];
-      return { path: el.path, name: el.name || el.subrole || el.role, expect: el.name, role: el.role, pid: r.pid, bundleId: r.bundleId, context: r.texts.slice(0, 12), frame: { x: el.x, y: el.y, w: el.w, h: el.h }, pick };
+      return { path: el.path, name: el.name || el.subrole || el.role, expect: el.name, role: el.role, pid: r.pid, bundleId: r.bundleId, context: r.texts.slice(0, 12), dialogText: dialogTextFor(r, el), frame: { x: el.x, y: el.y, w: el.w, h: el.h }, pick };
     }
     if (!best || (alternatives[0]?.p || 0) > (best.alternatives[0]?.p || 0)) best = { app: r.app, pid: r.pid, pick, alternatives };
   }
@@ -586,7 +758,7 @@ async function resolve(target, purpose, { app, withRisk = false } = {}) {
       const pick = { index: null, confidence: alike.hit.score, alternatives: [], ms: 0, alike: true };
       const hit = el.role === 'SeenText'
         ? seenTarget(el, seen.seen, pick)
-        : { path: el.path, name: el.name, expect: el.name, role: el.role, pid: first.pid, bundleId: first.bundleId, context: first.texts.slice(0, 12), frame: { x: el.x, y: el.y, w: el.w, h: el.h }, pick };
+        : { path: el.path, name: el.name, expect: el.name, role: el.role, pid: first.pid, bundleId: first.bundleId, context: first.texts.slice(0, 12), dialogText: dialogTextFor(first, el), frame: { x: el.x, y: el.y, w: el.w, h: el.h }, pick };
       hit.pick.risk = await risky({ ...hit, app: first.app });
       return hit;
     }
@@ -609,7 +781,14 @@ async function resolve(target, purpose, { app, withRisk = false } = {}) {
 }
 
 async function guard(el, riskP, actionText, app) {
-  const verdict = needsConfirm({ name: el.name, role: el.role }, riskP, app || '');
+  // A button in a dialog is judged with what the dialog says: Jev is asked about the button together with it, and the word
+  // test reads it too (confirm.js › needsConfirm dialogText). The tree was read already; nothing is read again.
+  const dialogText = el.dialogText || '';
+  if (dialogText) {
+    const again = await jev.isRisky(`Click or press: ${el.name} (the dialog around it says: ${dialogText})`, { app }).catch(() => null);
+    if (again?.p !== null && again?.p !== undefined) riskP = Math.max(riskP ?? 0, again.p);
+  }
+  const verdict = needsConfirm({ name: el.name, role: el.role, dialogText }, riskP, app || '');
   if (!verdict.ask) return null;
   // What the window says decides what a button does: "Sil" under "Bu belgeyi tutmak istiyor musunuz?" throws a
   // document away. Without it Jev took that "Sil" for something harmless and the user was never asked.
@@ -626,9 +805,35 @@ async function guard(el, riskP, actionText, app) {
   return { reason: verdict.reason };
 }
 
-async function shellGuard(bundleId, what) {
+// Commands that destroy, take over or are hard to undo. In "sormadan yap" mode (guard/no-ask.js) a terminal question is
+// skipped like any other, except for these: they are still asked (keep: true). Other terminal text stays as it was.
+const SHELL_BAD = [
+  /(?:^|[\s;&|`(])rm\s+(?:[^;&|\n]*\s)?(?:-[a-z]*[rf][a-z]*|--recursive|--force|--no-preserve-root)\b/i,
+  /(?:^|[\s;&|`(])(?:sudo|doas)\b/i,
+  /\bmkfs(?:\.\w+)?\b/i,
+  /\bdd\s+[^;\n]*\bof=/i,
+  /\bdiskutil\s+(?:erase\w*|zero\w*|secure\w*|partitiondisk|repartition\w*|reformat|apfs\s+(?:delete\w*|erase\w*))/i,
+  /\b(?:curl|wget)\b[^\n]*\|\s*(?:sudo\s+)?(?:ba|z|da|k|c|tc|fi)?sh\b/i,
+  /(?:\$\(|<\()\s*(?:curl|wget)\b/i,
+  /\bgit\s+push\b[^;\n|&]*(?:--force\b|--force-with-lease\b|\s-f\b|\s\+\S)/i,
+  /\bgit\s+reset\s+[^;\n|&]*--hard\b/i,
+  /\bgit\s+clean\s+[^;\n|&]*-\w*f/i,
+  />{1,2}\s*\/dev\/(?!null\b|stdout\b|stderr\b|tty\b|fd\/)\S/i,
+  /\bchmod\s+[^;\n|&]*(?:-\w*R|--recursive)\b/i,
+  /\bchown\s+[^;\n|&]*(?:-\w*R|--recursive)\b/i,
+  /\b(?:killall|pkill)\b/i,
+  /\bkill\s+-(?:9|KILL)\s+(?:-1|1)\b/i,
+  /(?:^|[\s;&|`(])(?:shutdown|reboot|halt|poweroff)\b/i,
+  /\b(?:shred|srm)\b/i,
+  /\bfind\b[^;\n|&]*\s-delete\b/i,
+  /:\(\)\s*\{/
+];
+/** Does this terminal text look destructive (rm -rf, sudo, mkfs, dd of=, diskutil erase, curl | sh, git push --force, git reset --hard, > /dev/…, chmod -R, killall, shutdown…)? */
+export const looksDestructiveShell = text => SHELL_BAD.some(re => re.test(String(text ?? '')));
+
+async function shellGuard(bundleId, what, text = '') {
   if (!SHELL_APPS.has(bundleId)) return;
-  const ok = await confirmAction(T(`${APP_NAME} bir terminale şunu yapmak istiyor:\n\n${what}\n\nTerminale yazılanlar komut olarak çalışabilir. İzin veriyor musun?`, `${APP_NAME} wants to do this in a terminal:\n\n${what}\n\nWhat is typed into a terminal can run as a command. Do you allow it?`));
+  const ok = await confirmAction(T(`${APP_NAME} bir terminale şunu yapmak istiyor:\n\n${what}\n\nTerminale yazılanlar komut olarak çalışabilir. İzin veriyor musun?`, `${APP_NAME} wants to do this in a terminal:\n\n${what}\n\nWhat is typed into a terminal can run as a command. Do you allow it?`), { keep: looksDestructiveShell(text) });
   if (!ok) throw new JevisError('DENIED', T(`Kullanıcı terminal işlemine izin vermedi: ${what}`, `The user didn't allow the terminal action: ${what}`));
 }
 
@@ -636,7 +841,10 @@ async function after(pid) {
   await sleep(150);
   const f = await frontmost().catch(() => ({}));
   const base = { app: f.app, window: f.window, changedApp: f.pid !== pid };
-  return lookingNow() ? { ...base, ...(await lookNow(f)) } : base;
+  if (!lookingNow()) return base;
+  const look = await lookNow(f);
+  // (the front app being another one is itself a change)
+  return { ...base, ...look, ...(base.changedApp && look.changed === false ? { changed: true } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -693,6 +901,12 @@ export function treeDiff(before, now) {
 }
 
 const short = (s, n = 100) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+/** Did anything change between two reads of a window? (S20-C, the brake: a boolean for the code, not words to match) */
+export function treeChanged(before, now) {
+  const d = treeDiff(before, now);
+  return Boolean(d.added.length || d.gone.length || d.changed.length || d.newTexts.length || d.goneTexts.length);
+}
 
 /** The "now" block's lines: what changed (or the window's first controls when there is nothing to compare with). */
 export function changeLines(before, now, { validId = () => false, max = LOOK_LINES } = {}) {
@@ -772,7 +986,8 @@ async function lookNow(f, { quiet = true } = {}) {
     const s = await screenshot({ max: 900 }).catch(() => null);
     if (s) return { now: T(`Bu pencerenin okunabilir öğesi yok; küçük bir görüntüsü ekte (${s.width}×${s.height} piksel; desktop_click_at bu piksellerle tıklar).`, `This window has no readable controls; a small picture of it is attached (${s.width}×${s.height} pixels; desktop_click_at clicks in these pixels).`), shot: s };
   }
-  return { now: changeLines(before, now, { validId }).join('\n') };
+  // changed: true / false when there was an earlier read to compare with; absent otherwise (unknown: never counted by the brake)
+  return { now: changeLines(before, now, { validId }).join('\n'), ...(before ? { changed: treeChanged(before, now) } : {}) };
 }
 
 /** No touching the screen while a confirmation dialog waits for the user (a click could answer it). */
@@ -791,8 +1006,21 @@ export async function click(target, { app } = {}) {
     return { element: { name: el.name, role: 'seen text' }, jev: { confidence: pct(el.pick.confidence), ms: el.pick.ms }, method: 'click', ...alike, ...res };
   }
   const approval = await guard(el, el.pick.risk, T(`"${el.name}" öğesine basmak`, `press "${el.name}"`), (await frontmost()).app);
-  const res = await ax('press', el.path, '--pid', el.pid, '--expect', el.expect || '');
+  const res = await pressControl(el.path, '--pid', el.pid, '--expect', el.expect || '');
   return { element: { name: el.name, role: el.role }, jev: { confidence: pct(el.pick.confidence), ms: el.pick.ms }, method: res.method, approval, ...alike, ...(await after(el.pid)) };
+}
+
+/**
+ * Text with a line break (or with Enter pressed after it) typed into a mail or chat app by a model: the line break
+ * sends the message there, so it is asked like the Send button. The user's own typing (guard/direct.js) is not.
+ */
+async function typeSendGuard(front, text, submit) {
+  if (isDirect() || !isSendApp(front.bundleId)) return;
+  const breaks = /[\r\n]/.test(String(text));
+  if (!breaks && !submit) return;
+  const what = breaks ? T('satır sonu olan bir metin yazmak', 'type text with a line break') : T('yazıp Enter\'a basmak', 'type and press Enter');
+  const ok = await confirmAction(T(`${APP_NAME} "${front.app || front.bundleId}" içinde ${what} istiyor (satır sonu mesajı ya da e-postayı gönderebilir).\n\nİzin veriyor musun?`, `${APP_NAME} wants to ${what} in "${front.app || front.bundleId}" (a line break can send the message or e-mail).\n\nDo you allow it?`));
+  if (!ok) throw new JevisError('DENIED', T('Kullanıcı izin vermedi: yazıp gönderme', "The user didn't allow it: typing that sends"));
 }
 
 /** With a target: fills that field. Without: types into whatever has focus. */
@@ -801,13 +1029,15 @@ export async function type(target, text, { app, submit = false } = {}) {
   await ensureTrusted();
   if (!target) {
     const front = await ensureFront(app);
-    await shellGuard(front.bundleId, T(`"${text}" yazmak${submit ? ' ve Enter\'a basmak' : ''}`, `type "${text}"${submit ? ' and press Enter' : ''}`));
+    await shellGuard(front.bundleId, T(`"${text}" yazmak${submit ? ' ve Enter\'a basmak' : ''}`, `type "${text}"${submit ? ' and press Enter' : ''}`), text);
+    await typeSendGuard(front, text, submit);
     await ax('type', text);
     if (submit) await ax('key', 'return');
     return { typed: text.length, ...(await after(front.pid)) };
   }
   const el = await resolve(target, 'type', { app });
-  await shellGuard(el.bundleId, T(`"${text}" yazmak`, `type "${text}"`));
+  await shellGuard(el.bundleId, T(`"${text}" yazmak`, `type "${text}"`), text);
+  await typeSendGuard({ bundleId: el.bundleId, app: el.app || app }, text, submit);
   const res = await ax('setvalue', el.path, text, '--pid', el.pid);
   let approval = null;
   if (submit) {
@@ -822,7 +1052,7 @@ export async function type(target, text, { app, submit = false } = {}) {
 export async function pressPath(elPath, { pid, expect = '' } = {}) {
   notDuringDialog();
   await ensureTrusted();
-  return ax('press', elPath, '--pid', pid, '--expect', expect);
+  return pressControl(elPath, '--pid', pid, '--expect', expect);
 }
 
 /** Gives the keyboard focus to a control by the accessibility path a read gave. */
@@ -852,16 +1082,36 @@ async function ensureFront(app) {
   return front;
 }
 
+/** Does this key send a message or an e-mail in a mail or chat app? ⌘Return (and ⌘⇧Return, ⌘⇧D in Mail), and Return where a message is typed. */
+async function sendsByKey(front, parsed) {
+  if (parsed.key === 'return' && parsed.mods.has('cmd')) return true;
+  if (front.bundleId === 'com.apple.mail' && parsed.key === 'd' && parsed.mods.has('cmd') && parsed.mods.has('shift')) return true; // Mail's Send
+  if (parsed.key !== 'return' || parsed.mods.size > 0) return false;
+  // plain Return: sends in a message field, only breaks the line in a search box: the focused element says which
+  const focus = await ax('focused').catch(() => null);
+  if (!focus || focus.found === false) return true; // can't tell in a chat app: ask
+  return focus.role === 'TextArea'; // a multi-line text area is the composer; a single-line field (search) isn't
+}
+
+async function sendKeyGuard(front, combo, parsed) {
+  if (!(await sendsByKey(front, parsed))) return;
+  const ok = await confirmAction(T(`${APP_NAME} "${front.app}" içinde ${combo} tuşuna basmak istiyor (yazılan mesaj ya da e-posta gönderilebilir).\n\nİzin veriyor musun?`, `${APP_NAME} wants to press ${combo} in "${front.app}" (the message or e-mail you typed may be sent).\n\nDo you allow it?`));
+  if (!ok) throw new JevisError('DENIED', T(`Kullanıcı izin vermedi: ${combo} (gönderme)`, `The user didn't allow it: ${combo} (sending)`));
+}
+
 export async function key(combo, { app } = {}) {
   notDuringDialog();
   await ensureTrusted();
-  const normalized = combo.toLowerCase().replace(/\s+/g, '');
+  const parsed = parseCombo(combo);
   const front = await ensureFront(app);
-  if (DANGEROUS_KEYS.has(normalized)) {
+  if (isDangerousCombo(combo)) {
     const ok = await confirmAction(T(`${APP_NAME} "${front.app}" içinde ${combo} kısayoluna basmak istiyor (uygulama kapanabilir ya da veri silinebilir).\n\nİzin veriyor musun?`, `${APP_NAME} wants to press ${combo} in "${front.app}" (the app may quit or data may be deleted).\n\nDo you allow it?`));
     if (!ok) throw new JevisError('DENIED', T(`Kullanıcı izin vermedi: ${combo}`, `The user didn't allow it: ${combo}`));
   }
-  if (['return', 'enter'].includes(normalized)) await shellGuard(front.bundleId, T('Enter\'a basmak (yazılı komut çalışır)', 'press Enter (the typed command runs)'));
+  const plainReturn = parsed.key === 'return' && parsed.mods.size === 0;
+  if (plainReturn) await shellGuard(front.bundleId, T('Enter\'a basmak (yazılı komut çalışır)', 'press Enter (the typed command runs)'));
+  // sending by keyboard is asked like the Send button (unless the user asked for this key themselves: guard/direct.js)
+  if (!isDirect() && isSendApp(front.bundleId)) await sendKeyGuard(front, combo, parsed);
   await ax('key', combo);
   return { key: combo, ...(await after(front.pid)) };
 }
@@ -1720,7 +1970,8 @@ export async function waitChange(opts = {}) {
     const s = await screenshot({ max: 900 }).catch(() => null);
     if (s) return { ...r, app: f.app, window: f.window, now: T(`Değişen görüntüde; küçük bir görüntü ekte (${s.width}×${s.height} piksel; desktop_click_at bu piksellerle tıklar).`, `The change is in the picture; a small picture is attached (${s.width}×${s.height} pixels; desktop_click_at clicks in these pixels).`), shot: s };
   }
-  return { ...r, app: f.app, window: f.window, ...look };
+  // (changed: the picture's answer, not the controls' diff)
+  return { ...r, app: f.app, window: f.window, ...look, changed: r.changed };
 }
 
 /** May Handry send Apple Events to that app? granted | denied | ask | not_running (never asks). */
@@ -1741,7 +1992,7 @@ export async function pressAppleMenu(names) {
   const { pid, items } = await appleMenu();
   const item = items.find(i => names.includes(i.name));
   if (!item) throw new JevisError('NOT_FOUND', T(`Apple menüsünde "${names[0]}" yok.`, `The Apple menu has no "${names.join('" or "')}".`));
-  await ax('press', '--pid', pid, item.path, '--expect', item.name);
+  await pressControl('--pid', pid, item.path, '--expect', item.name);
   return item.name;
 }
 

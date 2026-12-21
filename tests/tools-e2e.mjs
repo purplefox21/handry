@@ -205,6 +205,21 @@ try {
     return { ok: !a.error && !/What changed|Nothing changed/.test(a.text) && !b.now && !c.now && reads === 0, note: a.text };
   });
 
+  await check('S20-C (fren): eylem sonucu "changed" taşır: değişince true, değişmeyince false, ağaçsız pencerede (Steam) yok', async () => {
+    reset(); front = TEXTEDIT;
+    await call('desktop_read', {});
+    const run = (name, args) => TOOLS.find(t => t.name === name).run(args);
+    onPress = () => { trees[100].texts.push('yeni satır'); };
+    const a = await run('desktop_click', { target: 'Yeni' });
+    onPress = () => {};
+    const b = await run('desktop_key', { keys: 'tab' });
+    front = STEAM;
+    const c = await run('desktop_key', { keys: 'tab' });
+    front = TEXTEDIT;
+    reset();
+    return { ok: a.meta.changed === true && b.meta.changed === false && !('changed' in c.meta), note: `${a.meta.changed} ${b.meta.changed} ${c.meta.changed}` };
+  });
+
   await check('Araç açıklamaları ve talimat: sonuç yeni durumu gösterir, sadece kontrol için desktop_read / desktop_screenshot yok', () => {
     const names = ['desktop_click', 'desktop_click_at', 'desktop_type', 'desktop_key', 'desktop_scroll', 'desktop_drag', 'desktop_open_app', 'desktop_focus_window', 'window_arrange'];
     const bad = names.filter(n => !/don't call desktop_read or desktop_screenshot just to check/.test(TOOLS.find(t => t.name === n).description));

@@ -20,6 +20,8 @@ import { autostartEnabled } from '../app/macos/autostart.js';
 import { remoteReady } from '../guard/remote-approve.js';
 import { connectionRow } from './connect.js';
 import { profileDoctorLines } from './profiles.js';
+import { doctorDetail as updateDetail } from './update.js';
+import { doctorStatus as yieldStatus } from './yield.js';
 
 const ok = (label, detail = '') => `✅ ${label}${detail ? ` — ${detail}` : ''}`;
 const warn = (label, fix) => `⚠️  ${label} — ${fix}`;
@@ -44,6 +46,8 @@ export async function doctor() {
       lines.push(warn('Jev (TypeSafe)', err.message));
     }
   }
+
+  lines.push(ok(T('Güncelleme haberi', 'Update notice'), updateDetail()));
 
   lines.push(fs.existsSync(c.browser.chromePath) ? ok('Chrome', c.browser.chromePath) : warn('Chrome', `${T('bulunamadı', 'not found')}: ${c.browser.chromePath}`));
   lines.push(await reachable(`http://127.0.0.1:${c.browser.cdpPort}/json/version`)
@@ -125,6 +129,7 @@ export async function doctor() {
       `ℹ️  The project is in ${ROOT}: on first launch ${APP_NAME}.app asks for access to this folder; press "Allow".`));
   }
 
+  { const y = yieldStatus(), label = T('Ben dokununca dur', 'Stop when I touch it'); lines.push(y.on ? ok(label, y.detail) : `➖ ${label} — ${y.detail}`); }
   lines.push(ok(T('Tarifler', 'Recipes'), T(`${listRecipes().length} adet`, `${listRecipes().length}`)));
   // app profiles (DaVinci Resolve…) and any of the user's profile files that were skipped
   try { lines.push(...profileDoctorLines()); } catch {}

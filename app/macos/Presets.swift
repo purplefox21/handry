@@ -91,6 +91,10 @@ final class ModeFiles {
     /// As the menu's Sessiz Mod writes it.
     func writeSilent(_ on: Bool) { write("silent.json", ["on": on, "at": Int(Date().timeIntervalSince1970 * 1000)]) }
 
+    /// Show-only mode (core/show-only.js): { on, at }; not part of any preset (it changes what Handry may do, not how it looks or sounds).
+    var showOnly: Bool { json("show-only.json")?["on"] as? Bool ?? false }
+    func writeShowOnly(_ on: Bool) { write("show-only.json", ["on": on, "at": Int(Date().timeIntervalSince1970 * 1000)]) }
+
     /// As core/arrows.js writes it: { on, since }.
     func writeArrows(_ on: Bool) {
         write("arrow-mode.json", ["on": on, "since": on ? ISO8601DateFormatter().string(from: Date()) as Any : NSNull()])
@@ -149,6 +153,25 @@ final class ModeFiles {
         if let data = try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys]), let line = String(data: data, encoding: .utf8) {
             print(line)
         }
+        exit(0)
+    }
+
+    /// Handry --test-showonly <dir>: show-only mode written and read back in <dir>/show-only.json (as the menu writes it,
+    /// as core/show-only.js reads it), and not touched by a preset. One JSON line, no window.
+    static func runShowOnlyTest(dir: String) -> Never {
+        let files = ModeFiles(dir: dir)
+        var out: [String: Any] = ["start": files.showOnly]
+        files.writeShowOnly(true)
+        out["on"] = files.showOnly
+        let raw = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: (dir as NSString).appendingPathComponent("show-only.json"))))) as? [String: Any]
+        out["fileOn"] = raw?["on"] as? Bool ?? false
+        out["fileAt"] = (raw?["at"] as? Int ?? 0) > 0
+        files.writeSilent(true)
+        files.writeArrows(false)
+        out["afterOtherModes"] = files.showOnly
+        files.writeShowOnly(false)
+        out["off"] = files.showOnly
+        if let data = try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys]), let line = String(data: data, encoding: .utf8) { print(line) }
         exit(0)
     }
 }

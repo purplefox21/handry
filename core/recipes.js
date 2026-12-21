@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, HOME, PACKAGED } from './config.js';
 import { callTool } from './tools.js';
+import { recipeRefusal } from '../guard/show-only.js';
 import { actionsOfRun } from '../guard/log.js';
 import { T } from './i18n.js';
 
@@ -126,6 +127,9 @@ export async function runRecipe(name, { vars = {}, onEvent = () => {}, signal, a
   const missing = varsIn(recipe.steps).filter(v => !(v in vars));
   if (missing.length) throw new Error(T(`Tarif şu değerleri istiyor: ${missing.join(', ')} (ör. --var=${missing[0]}=…)`, `The recipe needs these values: ${missing.join(', ')} (e.g. --var=${missing[0]}=…)`));
   const steps = fill(recipe.steps, vars);
+  // "sadece göster" modu: a recipe that has a step that acts is not started at all (nothing half done; guard/show-only.js)
+  const refused = recipeRefusal(steps);
+  if (refused) return { ok: false, failedAt: 0, step: steps[0], error: refused, remaining: steps };
   onEvent({ type: 'status', text: T(`📌 "${recipe.name}" tarifi: ${steps.length} adım, beyin kullanılmadan`, `📌 "${recipe.name}" recipe: ${steps.length} steps, no brain`) });
   for (let i = 0; i < steps.length; i++) {
     if (signal?.aborted) return { ok: false, stopped: true, failedAt: i };

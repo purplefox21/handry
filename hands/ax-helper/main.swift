@@ -14,8 +14,11 @@
 //   jevis-ax press <path> [--expect TEXT] [--app|--pid]
 //   jevis-ax setvalue <path> <text> [--app|--pid]
 //   jevis-ax focus <path> [--app|--pid]
-//   jevis-ax type <text> | key <combo> | click <x> <y> [--right] [--double] | scroll <dy> [dx]
-//   jevis-ax glide <x> <y> [--trace] | cursor
+//   jevis-ax type <text> [--dry-run | --simulate [--pace-ms N] [--fake-front FILE] [--front-is-handry]] [--no-front-check] | key <combo> | click <x> <y> [--right] [--double] | scroll <dy> [dx]
+//   jevis-ax keyplan <combo> [--layout ID] | keyplan --table [--layout ID]   (dry: which key code and flags a combo would use on a keyboard layout)
+//   jevis-ax glide <x> <y> [--trace] [--simulate] | cursor
+//   jevis-ax cover <x> <y> [--pid N]   (dry: who is on top at a point; would a click meant for that app be refused)
+//   jevis-ax axrestore [--dry-run] | axrecord --pid N --attr A   (the accessibility switches Handry turned on in other apps, and turning them back off)
 //   jevis-ax activate [--app|--pid]
 //   jevis-ax windows [--app|--pid] | raise <index> [--app|--pid] | screen | hit <x> <y>
 //   jevis-ax automation <bundleId>
@@ -30,6 +33,7 @@ import ScreenCaptureKit
 import ImageIO
 import Vision
 import CoreText
+import Carbon.HIToolbox
 
 // MARK: - Output and arguments
 
@@ -225,13 +229,77 @@ func isElectron(_ app: NSRunningApplication) -> Bool {
     frameworks(app).contains { $0.hasPrefix("Electron Framework") }
 }
 
-/// Electron apps (VS Code, Slack, Discord) build their accessibility tree
-/// only when asked to. The switch stays on for the app's lifetime: switched
-/// off, the tree takes seconds to come back. (VS Code would then show
-/// "Screen Reader Optimized" unless editor.accessibilitySupport is "off";
-/// `node cli.js doctor` checks that.)
+// MARK: - Accessibility switches in other apps
+//
+// Electron and Chromium apps (VS Code, Slack, Spotify, Steam) build their accessibility tree only when asked to
+// (AXManualAccessibility; some also AXEnhancedUserInterface). Handry reads the switch first and turns it on only
+// when it is off and only for those apps; what it switched on is written to one small file in the Handry folder
+// (`ax-switched.json`: pid + start time + attribute), and `axrestore` switches those back off for processes that
+// are still the same ones (the app server calls it when it exits). A switch that was already on (VoiceOver, the
+// user) is never recorded and never touched. While Handry runs the switch stays on: switched off, the tree takes
+// seconds to come back. (VS Code would then show "Screen Reader Optimized" unless editor.accessibilitySupport is
+// "off"; `node cli.js doctor` checks that.)
+
+func handryHome() -> String {
+    if let h = ProcessInfo.processInfo.environment["JEVIS_HOME"], !h.isEmpty { return h }
+    return NSHomeDirectory() + "/.jevis"
+}
+var switchedFilePath: String { handryHome() + "/ax-switched.json" }
+
+func readSwitched() -> [[String: Any]] {
+    guard let data = FileManager.default.contents(atPath: switchedFilePath),
+          let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let list = o["switched"] as? [[String: Any]] else { return [] }
+    return list
+}
+
+/// Edits the state file under a lock (several helper processes may read apps at the same time); written whole and renamed.
+func editSwitched(_ change: (inout [[String: Any]]) -> Void) {
+    try? FileManager.default.createDirectory(atPath: handryHome(), withIntermediateDirectories: true)
+    let lock = open(switchedFilePath + ".lock", O_CREAT | O_RDWR, 0o600)
+    if lock >= 0 { flock(lock, LOCK_EX) }
+    defer { if lock >= 0 { flock(lock, LOCK_UN); close(lock) } }
+    var list = readSwitched()
+    change(&list)
+    if list.isEmpty {
+        try? FileManager.default.removeItem(atPath: switchedFilePath)
+        return
+    }
+    guard let data = try? JSONSerialization.data(withJSONObject: ["switched": list], options: [.sortedKeys]) else { return }
+    let tmp = switchedFilePath + ".\(getpid()).tmp"
+    guard (try? data.write(to: URL(fileURLWithPath: tmp))) != nil else { return }
+    chmod(tmp, 0o600)
+    rename(tmp, switchedFilePath)
+}
+
+func recordSwitch(pid: pid_t, started: Int64, bundleId: String, attribute: String) {
+    guard started != 0 else { return } // no start time: the process is gone, there is nothing to switch back
+    editSwitched { list in
+        list.removeAll { ($0["pid"] as? Int) == Int(pid) && ($0["attribute"] as? String) == attribute }
+        // entries of processes that are gone go with this write: the file stays small
+        list.removeAll { e in
+            guard let p = e["pid"] as? Int, let st = e["started"] as? Int64 ?? (e["started"] as? Int).map(Int64.init) else { return true }
+            return startedMs(pid_t(p)) != st
+        }
+        list.append(["pid": Int(pid), "started": started, "bundleId": bundleId, "attribute": attribute, "at": Int(Date().timeIntervalSince1970)])
+    }
+}
+
+/// Turns one accessibility switch on for an app when it is off: read first; only a switch that was readable and
+/// off is set (and recorded). Returns true when this call switched it on.
+@discardableResult
+func ensureSwitch(_ app: NSRunningApplication, _ attribute: String) -> Bool {
+    let el = AXUIElementCreateApplication(app.processIdentifier)
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(el, attribute as CFString, &value) == .success, let flag = value as? Bool, !flag else { return false }
+    guard AXUIElementSetAttributeValue(el, attribute as CFString, kCFBooleanTrue) == .success else { return false }
+    recordSwitch(pid: app.processIdentifier, started: startedMs(app.processIdentifier), bundleId: app.bundleIdentifier ?? "", attribute: attribute)
+    return true
+}
+
+/// Electron and Chromium apps only (a native app has no use for it).
 func openAccess(_ app: NSRunningApplication) {
-    AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.processIdentifier), "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    guard isChromium(app) else { return }
+    ensureSwitch(app, "AXManualAccessibility")
 }
 
 func resolve(_ path: String, _ app: NSRunningApplication) -> AXUIElement {
@@ -395,7 +463,7 @@ func readTree(app: NSRunningApplication, menus: Bool, maxItems: Int, budget: Dou
         // Electron fills its tree in after AXManualAccessibility alone.
         for _ in 0..<(electron ? 6 : 4) where chromium && items.filter({ $0["name"] != nil }).count < 6 {
             if !electron {
-                AXUIElementSetAttributeValue(appEl, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+                ensureSwitch(app, "AXEnhancedUserInterface")
                 enhanced = true
             }
             usleep(electron ? 500_000 : 700_000)
@@ -431,7 +499,261 @@ func menuBarNames(_ app: NSRunningApplication) -> [String] {
     return kids.dropFirst().compactMap { text(attribute($0, "AXTitle")) }
 }
 
-// MARK: - Input events
+// MARK: - Stopping (emergency stop, signals, who is in front) and posting events
+
+// The emergency stop (⌥Esc) writes `<Handry folder>/STOP`; a stop written after this helper started stops what it is
+// doing: typing, dragging, gliding (a stat between steps). The same when the process that started the helper is gone
+// (an aborted job leaves it orphaned) and on SIGTERM / SIGINT / SIGHUP while input is running. What is held down (the
+// left mouse button, modifier keys) is let go first; the answer is { code: "STOPPED", typed?, total?, released }, exit 3.
+// The user's own touch ends it the same way (reason "user"): Handry's app, watching the real mouse and keyboard while
+// Handry is using them (app/macos/Touch.swift), writes `<Handry folder>/yield.json` { at, kind } when the user touches
+// them; written after this helper started, it is read here like the STOP file, but it is not the emergency stop
+// (nothing blocks the next command). The app tells our events from the user's by the mark every event posted here carries.
+let helperStart = Date()
+/// Set on every event this helper posts (eventSourceUserData): "HANDRY" + 1. app/macos/Touch.swift has the same number.
+let HANDRY_EVENT_MARK: Int64 = 0x4841_4E44_5259_0001
+let helperParent = getppid()
+var inputActive = false          // typing / dragging / gliding: a signal waits for the next check instead of ending the process
+var signalSeen: Int32 = 0
+var simulating = false           // --simulate: the loops run, nothing is posted (tests; the real mouse and keyboard stay out of it)
+var simulatePace: UInt32?        // --pace-ms in µs: the wait between steps while simulating
+var simulatedPosts = 0
+var fakeFrontFile: String?       // --fake-front FILE (simulating only): the pid to treat as the front app
+var typingProgress: (typed: Int, total: Int)?
+var heldButtonAt: CGPoint?       // the left button is down since this point
+var heldKeys: [CGKeyCode] = []   // modifier keys that are down, in the order they went down
+var releasedLog: [String] = []
+var simulatedMarked = 0          // simulating: how many of the posted events carried HANDRY_EVENT_MARK (all must)
+
+func onStopSignal(_ sig: Int32) {
+    if inputActive { signalSeen = sig } else { signal(sig, SIG_DFL); raise(sig) }
+}
+for sig in [SIGTERM, SIGINT, SIGHUP] { signal(sig, onStopSignal) }
+
+var stopFilePath: String { ProcessInfo.processInfo.environment["JEVIS_STOP_FILE"] ?? handryHome() + "/STOP" }
+
+var yieldFilePath: String { ProcessInfo.processInfo.environment["JEVIS_YIELD_FILE"] ?? handryHome() + "/yield.json" }
+/// JEVIS_YIELD=off (the Node side sets it from the "Stop when I touch it" setting): the user's touch does not end anything.
+let yieldEnabled = ProcessInfo.processInfo.environment["JEVIS_YIELD"] != "off"
+var yieldSeenMtime: Double = 0   // the yield file's time we already looked at (the file is parsed again only when it changed)
+
+/// Did the user touch the mouse or keyboard while this helper ran? `yield.json` { at (ms), kind } written by the app
+/// after the helper started. Only the time is read; what was touched is never in the file.
+func userTouched() -> Bool {
+    guard yieldEnabled else { return false }
+    var st = stat()
+    guard stat(yieldFilePath, &st) == 0 else { return false }
+    let written = Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1e9
+    if written < helperStart.timeIntervalSince1970 - 0.05 || written == yieldSeenMtime { return false }
+    yieldSeenMtime = written
+    guard let data = FileManager.default.contents(atPath: yieldFilePath),
+          let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let at = (o["at"] as? NSNumber)?.doubleValue else { return false }
+    return at / 1000 >= helperStart.timeIntervalSince1970 - 0.05
+}
+
+/// Why the work should end now: a signal, the parent process gone, a STOP file written after this helper started, or the user touching the mouse or keyboard.
+func stopReason() -> String? {
+    if signalSeen != 0 { return "signal" }
+    if getppid() != helperParent { return "orphan" }
+    var st = stat()
+    if stat(stopFilePath, &st) == 0 {
+        let written = Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1e9
+        if written >= helperStart.timeIntervalSince1970 - 0.05 { return "stop" }
+    }
+    if userTouched() { return "user" }
+    return nil
+}
+
+/// Waits like usleep; while simulating, the pace the test asked for.
+func nap(_ us: UInt32) { usleep(simulating ? (simulatePace ?? us) : us) }
+
+/// Posts an event with the mark that tells the app it is Handry's, not the user's (counted instead while simulating).
+func post(_ e: CGEvent) {
+    e.setIntegerValueField(.eventSourceUserData, value: HANDRY_EVENT_MARK)
+    if simulating {
+        simulatedPosts += 1
+        if e.getIntegerValueField(.eventSourceUserData) == HANDRY_EVENT_MARK { simulatedMarked += 1 }
+    } else { e.post(tap: .cghidEventTap) }
+}
+
+let MODIFIER_NAMES: [CGKeyCode: (name: String, flag: CGEventFlags)] = [55: ("cmd", .maskCommand), 56: ("shift", .maskShift), 58: ("alt", .maskAlternate), 59: ("ctrl", .maskControl)]
+
+/// Lets go of what is held: the left button (dropped back where it went down, so a drag that is cut off drops nothing
+/// anywhere new) and the modifier keys, last pressed first.
+func releaseHeld() {
+    let src = CGEventSource(stateID: .hidSystemState)
+    if let at = heldButtonAt {
+        if let m = CGEvent(mouseEventSource: src, mouseType: .leftMouseDragged, mouseCursorPosition: at, mouseButton: .left) { post(m) }
+        if let u = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: at, mouseButton: .left) { post(u) }
+        releasedLog.append("leftMouseUp")
+        heldButtonAt = nil
+    }
+    var flags: CGEventFlags = []
+    for code in heldKeys { if let m = MODIFIER_NAMES[code] { flags.insert(m.flag) } }
+    for code in heldKeys.reversed() {
+        if let m = MODIFIER_NAMES[code] { flags.remove(m.flag) }
+        if let k = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: false) { k.flags = flags; post(k) }
+        releasedLog.append("keyUp:\(MODIFIER_NAMES[code]?.name ?? String(code))")
+    }
+    heldKeys.removeAll()
+}
+
+/// Ends the process with a STOPPED answer after letting go of what is held.
+func stopNow(_ why: String) -> Never {
+    releaseHeld()
+    var out: [String: Any] = ["error": "Durduruldu (acil durdurma ya da iş iptali).", "code": "STOPPED", "reason": why, "released": releasedLog]
+    if let p = typingProgress { out["typed"] = p.typed; out["total"] = p.total }
+    emit(out)
+    exit(3)
+}
+
+/// Between steps of typing, dragging and gliding.
+func checkStop() {
+    if let why = stopReason() { stopNow(why) }
+}
+
+/// Is a Handry confirmation dialog open (`<Handry folder>/confirming.json` { pid, until })?
+func confirmDialogOpen() -> Bool {
+    guard let data = FileManager.default.contents(atPath: handryHome() + "/confirming.json"),
+          let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+          let until = (o["until"] as? NSNumber)?.doubleValue, until > Date().timeIntervalSince1970 * 1000 else { return false }
+    guard let pid = (o["pid"] as? NSNumber)?.int32Value else { return true }
+    return kill(pid, 0) == 0 || errno == EPERM
+}
+
+let HANDRY_BUNDLE = "studio.purpfox.foxie"
+
+var axFrontFailed = false
+
+/// The app in front now (a helper process counts as the app that owns it), nil while nothing is (an app switch in progress).
+func frontOwnerPid() -> pid_t? {
+    if simulating, let file = fakeFrontFile {
+        return pid_t((try? String(contentsOfFile: file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+    }
+    var pid: pid_t = 0
+    if !axFrontFailed {
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.25)
+        var focused: CFTypeRef?
+        if AXUIElementCopyAttributeValue(system, kAXFocusedApplicationAttribute as CFString, &focused) == .success, let el = focused, CFGetTypeID(el) == AXUIElementGetTypeID() {
+            AXUIElementGetPid(el as! AXUIElement, &pid)
+        } else {
+            axFrontFailed = true // a hung app or no permission: the slower answer is not asked again between chunks
+        }
+    }
+    if pid == 0 {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.001)) // a command-line process only hears of a change when its run loop turns
+        pid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+    }
+    guard pid != 0 else { return nil }
+    return NSRunningApplication(processIdentifier: pid).flatMap(ownerApp(of:))?.processIdentifier ?? pid
+}
+
+/// Typing goes to the app that was in front at the start; when another one is in front, or one of Handry's own
+/// confirmation dialogs opened (unless the text was meant for Handry itself), the rest must not be sent.
+struct FrontWatch {
+    let pid: pid_t?
+    let forHandry: Bool
+    init(forHandry meantForHandry: Bool = false) {
+        pid = frontOwnerPid()
+        forHandry = meantForHandry || pid.flatMap { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier } == HANDRY_BUNDLE
+    }
+    /// The name of what came up in front, or nil while nothing changed.
+    func changed() -> String? {
+        if let start = pid, let now = frontOwnerPid(), now != start {
+            return NSRunningApplication(processIdentifier: now)?.localizedName ?? "?"
+        }
+        if !forHandry, confirmDialogOpen() { return "Handry" }
+        return nil
+    }
+}
+
+func stopFrontChanged(_ name: String) -> Never {
+    let typed = typingProgress?.typed ?? 0, total = typingProgress?.total ?? 0
+    emit(["error": "Yazma durduruldu: öndeki uygulama değişti (\(name)); \(total) karakterin \(typed)'i yazıldı, kalanı gönderilmedi.", "code": "FRONT_CHANGED",
+          "front": name, "typed": typed, "total": total])
+    exit(1)
+}
+
+// MARK: - Keyboard layout (which key makes a character)
+//
+// A shortcut such as cmd+, means the character "," under the Command layer of the keyboard layout in use, not the key
+// that sits at the "," position on a US keyboard. The layout's own table (UCKeyTranslate over the character keys) says
+// which key code makes the character; the layer it was found in says which modifiers must be added (shift, option).
+// Named keys (return, arrows, f1…) keep their codes. A character the layout cannot make is an error, not another key.
+
+/// Modifier states for UCKeyTranslate ((EventModifiers >> 8) & 0xFF) and the event flags that make them.
+let LAYER_CMD = 1, LAYER_SHIFT = 2, LAYER_OPTION = 8
+let PLAIN_LAYERS: [(mods: Int, flags: CGEventFlags, name: String)] = [
+    (0, [], "plain"), (LAYER_SHIFT, .maskShift, "shift"), (LAYER_OPTION, .maskAlternate, "option"),
+    (LAYER_SHIFT | LAYER_OPTION, [.maskShift, .maskAlternate], "shift+option")
+]
+let CMD_LAYERS: [(mods: Int, flags: CGEventFlags, name: String)] = PLAIN_LAYERS.map { (LAYER_CMD | $0.mods, $0.flags, "cmd" + ($0.name == "plain" ? "" : "+" + $0.name)) }
+
+/// The character keys, the ISO extra key (10) last: where two keys make the same character the ordinary one wins.
+let CHARACTER_KEYS: [CGKeyCode] = (0...50).filter { ![36, 48, 49, 10].contains($0) }.map { CGKeyCode($0) } + [10]
+
+struct KeyChoice { let code: CGKeyCode; let flags: CGEventFlags; let layer: String }
+
+final class KeyboardLayout {
+    let id: String
+    let ascii: Bool
+    private let data: CFData
+    private let kbdType = UInt32(LMGetKbdType())
+
+    init?(_ source: TISInputSource) {
+        guard let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue()
+        id = TISGetInputSourceProperty(source, kTISPropertyInputSourceID).map { Unmanaged<CFString>.fromOpaque($0).takeUnretainedValue() as String } ?? "?"
+        ascii = TISGetInputSourceProperty(source, kTISPropertyInputSourceIsASCIICapable).map { CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque($0).takeUnretainedValue()) } ?? false
+    }
+
+    /// The one character a key makes under a modifier state (dead keys off), nil for none or a control character.
+    func character(_ code: CGKeyCode, _ mods: Int) -> String? {
+        var dead: UInt32 = 0
+        var length = 0
+        var chars = [UniChar](repeating: 0, count: 4)
+        guard let bytes = CFDataGetBytePtr(data) else { return nil }
+        let status = bytes.withMemoryRebound(to: UCKeyboardLayout.self, capacity: 1) {
+            UCKeyTranslate($0, UInt16(code), UInt16(kUCKeyActionDown), UInt32(mods), kbdType, OptionBits(kUCKeyTranslateNoDeadKeysMask), &dead, chars.count, &length, &chars)
+        }
+        guard status == noErr, length > 0 else { return nil }
+        let s = String(utf16CodeUnits: chars, count: length)
+        guard s.count == 1, let u = s.unicodeScalars.first, u.value >= 0x20, u.value != 0x7f else { return nil }
+        return s
+    }
+
+    /// The key that makes `ch`: the Command layer first when the combo has Command, then the plain, shift and option layers.
+    func find(_ ch: String, command: Bool) -> KeyChoice? {
+        for layer in (command ? CMD_LAYERS : []) + PLAIN_LAYERS {
+            for code in CHARACTER_KEYS where character(code, layer.mods) == ch {
+                return KeyChoice(code: code, flags: layer.flags, layer: layer.name)
+            }
+        }
+        return nil
+    }
+
+    /// The unmodified character of every character key (code → character), for tests.
+    func table() -> [Int: String] {
+        var out: [Int: String] = [:]
+        for code in CHARACTER_KEYS { if let c = character(code, 0) { out[Int(code)] = c } }
+        return out
+    }
+}
+
+/// The layout with this id, installed or not selected (nothing is switched); nil when there is none.
+func layoutNamed(_ id: String) -> KeyboardLayout? {
+    let filter = [kTISPropertyInputSourceID as String: id] as CFDictionary
+    guard let list = TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource], let first = list.first else { return nil }
+    return KeyboardLayout(first)
+}
+
+/// The layout in use now (else the ASCII-capable one); nil when the system gives none (then the US table is all there is).
+func currentLayout() -> KeyboardLayout? {
+    if let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(), let l = KeyboardLayout(source) { return l }
+    if let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(), let l = KeyboardLayout(source) { return l }
+    return nil
+}
 
 let KEYCODES: [String: CGKeyCode] = [
     "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14,
@@ -440,12 +762,24 @@ let KEYCODES: [String: CGKeyCode] = [
     "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "tab": 48, "space": 49, "`": 50,
     "delete": 51, "backspace": 51, "escape": 53, "esc": 53, "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97,
     "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111, "home": 115, "pageup": 116, "forwarddelete": 117,
-    "end": 119, "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126
+    "end": 119, "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126,
+    // the keypad's + and -: the same key on every layout ("=" and "+" sit on shifted digits on some, Turkish-Q among them)
+    "plus": 69, "minus": 78
 ]
 
-func sendKey(_ combo: String) {
+struct KeyPlan {
+    var code: CGKeyCode
+    var flags: CGEventFlags
+    var layout: String?
+    var via: String      // "named" | "layout" | "us-table"
+    var layer: String
+}
+
+/// Which key code and flags a combo ("cmd+shift+p", "cmd+,", "alt+x") presses. `layoutId` (tests): a layout by id
+/// instead of the one in use. Ends the process with BAD_KEY when the key is unknown or the layout cannot make it.
+func planKey(_ combo: String, layoutId: String? = nil) -> KeyPlan {
     var flags: CGEventFlags = []
-    var key: CGKeyCode?
+    var keyName: String?
     for part in combo.lowercased().split(separator: "+").map({ $0.trimmingCharacters(in: .whitespaces) }) {
         switch part {
         case "cmd", "command", "meta": flags.insert(.maskCommand)
@@ -453,16 +787,70 @@ func sendKey(_ combo: String) {
         case "alt", "option", "opt": flags.insert(.maskAlternate)
         case "ctrl", "control": flags.insert(.maskControl)
         case "fn": flags.insert(.maskSecondaryFn)
-        default:
-            guard let code = KEYCODES[part] else { fail("Bilinmeyen tuş: \(part)", code: "BAD_KEY") }
-            key = code
+        default: keyName = part
         }
     }
-    guard let key else { fail("Tuş verilmedi: \(combo)", code: "BAD_KEY") }
+    guard let keyName, !keyName.isEmpty else { fail("Tuş verilmedi: \(combo)", code: "BAD_KEY") }
+    var plan: KeyPlan
+    if keyName.count > 1 {
+        // a named key: its own code, whatever the layout
+        guard let code = KEYCODES[keyName] else { fail("Bilinmeyen tuş: \(keyName)", code: "BAD_KEY") }
+        plan = KeyPlan(code: code, flags: flags, layout: nil, via: "named", layer: "")
+    } else {
+        let layout: KeyboardLayout?
+        if let layoutId {
+            guard let l = layoutNamed(layoutId) else { fail("Klavye düzeni bulunamadı: \(layoutId)", code: "NO_LAYOUT") }
+            layout = l
+        } else {
+            layout = currentLayout()
+        }
+        if let layout {
+            let command = flags.contains(.maskCommand)
+            var found = layout.find(keyName, command: command)
+            var used = layout
+            // a layout that cannot type Latin letters (Russian, Arabic…): macOS itself reads Command shortcuts on the ASCII-capable layout
+            if found == nil, !layout.ascii, layoutId == nil,
+               let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(), let ascii = KeyboardLayout(source) {
+                found = ascii.find(keyName, command: command)
+                used = ascii
+            }
+            guard let choice = found else {
+                emit(["error": "\"\(keyName)\" karakterini \(layout.id) klavye düzeni üretemiyor; \(combo) basılmadı.", "code": "BAD_KEY", "key": keyName, "layout": layout.id, "combo": combo])
+                exit(1)
+            }
+            flags.formUnion(choice.flags)
+            plan = KeyPlan(code: choice.code, flags: flags, layout: used.id, via: "layout", layer: choice.layer)
+        } else {
+            guard let code = KEYCODES[keyName] else { fail("Bilinmeyen tuş: \(keyName)", code: "BAD_KEY") }
+            plan = KeyPlan(code: code, flags: flags, layout: nil, via: "us-table", layer: "")
+        }
+    }
     // A real arrow key comes with the numeric-pad and fn flags (home/end/page keys with fn); system shortcuts
     // such as Mission Control's ^← / ^→ (move between desktops) only answer to events that carry them.
-    if [123, 124, 125, 126].contains(key) { flags.insert(.maskNumericPad); flags.insert(.maskSecondaryFn) }
-    if [115, 116, 117, 119, 121].contains(key) { flags.insert(.maskSecondaryFn) }
+    if [123, 124, 125, 126].contains(plan.code) { plan.flags.insert(.maskNumericPad); plan.flags.insert(.maskSecondaryFn) }
+    if [115, 116, 117, 119, 121].contains(plan.code) { plan.flags.insert(.maskSecondaryFn) }
+    if [69, 78].contains(plan.code) { plan.flags.insert(.maskNumericPad) }
+    return plan
+}
+
+func flagNames(_ f: CGEventFlags) -> [String] {
+    var out: [String] = []
+    if f.contains(.maskControl) { out.append("ctrl") }
+    if f.contains(.maskAlternate) { out.append("alt") }
+    if f.contains(.maskShift) { out.append("shift") }
+    if f.contains(.maskCommand) { out.append("cmd") }
+    if f.contains(.maskSecondaryFn) { out.append("fn") }
+    if f.contains(.maskNumericPad) { out.append("numpad") }
+    return out
+}
+
+func sendKey(_ combo: String) {
+    let plan = planKey(combo)
+    let key = plan.code, flags = plan.flags
+    checkStop()
+    let wasActive = inputActive
+    inputActive = true
+    defer { inputActive = wasActive }
     let src = CGEventSource(stateID: .hidSystemState)
     // The modifiers are pressed as keys too, like a hand does: some system shortcuts (moving between desktops)
     // look at which modifier keys are down, not only at the flags on the key itself.
@@ -473,21 +861,23 @@ func sendKey(_ combo: String) {
         down.insert(flag)
         let e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: true)!
         e.flags = down
-        e.post(tap: .cghidEventTap)
-        usleep(8000)
+        post(e)
+        heldKeys.append(code)
+        nap(8000)
     }
     for isDown in [true, false] {
         let e = CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: isDown)!
         e.flags = flags
-        e.post(tap: .cghidEventTap)
-        usleep(12000)
+        post(e)
+        nap(12000)
     }
     for (flag, code) in held.reversed() {
         down.remove(flag)
         let e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: false)!
         e.flags = down
-        e.post(tap: .cghidEventTap)
-        usleep(8000)
+        post(e)
+        heldKeys.removeAll { $0 == code }
+        nap(8000)
     }
 }
 
@@ -503,7 +893,7 @@ func gaussian() -> Double { sqrt(-2 * log(1 - Double.random(in: 0..<1))) * cos(2
 func cursorPosition() -> CGPoint { CGEvent(source: nil)?.location ?? .zero }
 
 func pointerMoved(_ q: CGPoint) {
-    CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: q, mouseButton: .left)?.post(tap: .cghidEventTap)
+    if let e = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: q, mouseButton: .left) { post(e) }
 }
 
 /// Moves the real pointer to p along a curve: slow start, fast middle, slow landing.
@@ -511,6 +901,9 @@ func glide(to p: CGPoint) {
     let a = cursorPosition()
     let dx = Double(p.x - a.x), dy = Double(p.y - a.y), dist = hypot(dx, dy)
     guard humanPace, dist >= 3 else { pointerMoved(p); return }
+    let wasActive = inputActive
+    inputActive = true
+    defer { inputActive = wasActive }
     let duration = min(1.4, max(0.18, (0.2 + 0.14 * log2(dist / 40 + 1)) * randomIn(0.85, 1.25)))
     let nx = -dy / dist, ny = dx / dist
     let bow = dist * randomIn(0.04, 0.12) * (Bool.random() ? 1 : -1)
@@ -520,25 +913,84 @@ func glide(to p: CGPoint) {
     let steps = max(8, Int(duration / 0.009))
     let start = Date()
     for i in 1...steps {
+        checkStop()
         let u = Double(i) / Double(steps)
         let s = u * u * u * (u * (6 * u - 15) + 10), m = 1 - s
         var x = m * m * m * ax + 3 * m * m * s * c1x + 3 * m * s * s * c2x + s * s * s * px
         var y = m * m * m * ay + 3 * m * m * s * c1y + 3 * m * s * s * c2y + s * s * s * py
         if i < steps { x += randomIn(-0.6, 0.6); y += randomIn(-0.6, 0.6) }
         let wait = duration * u - Date().timeIntervalSince(start)
-        if wait > 0 { usleep(UInt32(wait * 1_000_000)) }
+        if wait > 0 { nap(UInt32(wait * 1_000_000)) }
         pointerMoved(i < steps ? CGPoint(x: x.rounded(), y: y.rounded()) : p)
     }
 }
 
-func typeText(_ s: String) {
-    let src = CGEventSource(stateID: .hidSystemState)
+// MARK: - Typing
+
+struct TextChunk { let units: [UInt16]; let chars: Int }
+
+/// The most UTF-16 units one keyboard event can carry (the system cuts the rest).
+let EVENT_UNITS = 20
+
+/// A line cut into pieces of whole characters (emoji, flags, letters with combining marks stay together), each at
+/// most `maxUnits` UTF-16 units. A single character longer than an event can carry (a long emoji sequence) goes in
+/// pieces cut between its Unicode scalars, never inside a surrogate pair.
+func textChunks(_ line: String, maxUnits: Int = 16) -> [TextChunk] {
+    var out: [TextChunk] = []
+    var units: [UInt16] = []
+    var chars = 0
+    func flush() { if !units.isEmpty { out.append(TextChunk(units: units, chars: chars)); units = []; chars = 0 } }
+    for ch in line {
+        let u = Array(String(ch).utf16)
+        if u.count > EVENT_UNITS {
+            flush()
+            var piece: [UInt16] = []
+            for scalar in String(ch).unicodeScalars {
+                let su = Array(String(scalar).utf16)
+                if piece.count + su.count > EVENT_UNITS { out.append(TextChunk(units: piece, chars: 0)); piece = [] }
+                piece += su
+            }
+            out.append(TextChunk(units: piece, chars: 1))
+            continue
+        }
+        if units.count + u.count > maxUnits { flush() }
+        units += u
+        chars += 1
+    }
+    flush()
+    return out
+}
+
+func unitsText(_ u: [UInt16]) -> String { String(utf16CodeUnits: u, count: u.count) }
+
+/// Types a text into the app in front. Between chunks it looks for the emergency stop and, unless `frontCheck` is
+/// off, at who is in front: another app in front ends it with FRONT_CHANGED and the count typed so far.
+/// Returns what was typed (characters) and the chunks (for simulations).
+@discardableResult
+func typeText(_ s: String, frontCheck: Bool = true, forHandry: Bool = false) -> (typed: Int, chunks: [String]) {
     let lines = s.components(separatedBy: "\n")
+    let human = lines.map { humanPace && $0.count <= 120 }
+    let plans = lines.map { textChunks($0) }
+    var total = lines.count - 1
+    for (n, line) in lines.enumerated() { total += human[n] ? line.count : plans[n].reduce(0) { $0 + $1.chars } }
+    typingProgress = (0, total)
+    inputActive = true
+    defer { inputActive = false }
+    let watch = frontCheck ? FrontWatch(forHandry: forHandry) : nil
+    let src = CGEventSource(stateID: .hidSystemState)
+    var typed = 0
+    var sent: [String] = []
+    func gate() {
+        checkStop()
+        if let name = watch?.changed() { stopFrontChanged(name) }
+    }
+    func advance(_ n: Int) { typed += n; typingProgress = (typed, total) }
     for (n, line) in lines.enumerated() {
-        if humanPace && line.count <= 120 {
+        if human[n] {
             // key by key; the text still comes from the unicode string, so the keyboard layout does not matter
-            usleep(UInt32(randomIn(0.12, 0.3) * 1_000_000))
+            nap(UInt32(randomIn(0.12, 0.3) * 1_000_000))
             for ch in line {
+                gate()
                 let units = Array(String(ch).utf16)
                 let lower = String(ch).lowercased()
                 let code: CGKeyCode = ch == " " ? (KEYCODES["space"] ?? 0) : (ch.isASCII ? (KEYCODES[lower] ?? 0) : 0)
@@ -547,29 +999,36 @@ func typeText(_ s: String) {
                     let e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: down)!
                     if shift { e.flags = .maskShift }
                     e.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-                    e.post(tap: .cghidEventTap)
-                    if down { usleep(UInt32(randomIn(0.03, 0.075) * 1_000_000)) }
+                    post(e)
+                    if down { nap(UInt32(randomIn(0.03, 0.075) * 1_000_000)) }
                 }
+                sent.append(String(ch))
+                advance(1)
                 var gap = min(0.18, max(0.04, 0.07 + gaussian() * 0.024))
                 if Double.random(in: 0..<1) < 0.04 { gap += randomIn(0.2, 0.45) }
-                usleep(UInt32(gap * 1_000_000))
+                nap(UInt32(gap * 1_000_000))
             }
         } else {
-            let units = Array(line.utf16)
-            var i = 0
-            while i < units.count {
-                let chunk = Array(units[i..<min(i + 16, units.count)])
+            for chunk in plans[n] {
+                gate()
                 for down in [true, false] {
                     let e = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: down)!
-                    e.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
-                    e.post(tap: .cghidEventTap)
+                    e.keyboardSetUnicodeString(stringLength: chunk.units.count, unicodeString: chunk.units)
+                    post(e)
                 }
-                i += 16
-                usleep(8000)
+                sent.append(unitsText(chunk.units))
+                advance(chunk.chars)
+                nap(8000)
             }
         }
-        if n < lines.count - 1 { sendKey("return") }
+        if n < lines.count - 1 {
+            gate()
+            sendKey("return")
+            sent.append("\n")
+            advance(1)
+        }
     }
+    return (typed, sent)
 }
 
 func click(_ p: CGPoint, right: Bool = false, double: Bool = false) {
@@ -577,14 +1036,18 @@ func click(_ p: CGPoint, right: Bool = false, double: Bool = false) {
     let (downType, upType): (CGEventType, CGEventType) = right ? (.rightMouseDown, .rightMouseUp) : (.leftMouseDown, .leftMouseUp)
     glide(to: p)
     usleep(humanPace ? UInt32(randomIn(0.07, 0.19) * 1_000_000) : 30000)
+    // a signal that comes while the button is down waits until it is up again
+    inputActive = true
     for n in 1...(double ? 2 : 1) {
         for type in [downType, upType] {
             let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: button)!
             e.setIntegerValueField(.mouseEventClickState, value: Int64(n))
-            e.post(tap: .cghidEventTap)
+            post(e)
             usleep(humanPace && type == downType ? UInt32(randomIn(0.045, 0.11) * 1_000_000) : 20000)
         }
     }
+    inputActive = false
+    if signalSeen != 0 { stopNow("signal") }
 }
 
 // MARK: - Drag
@@ -642,12 +1105,17 @@ func dragPlan(from a: CGPoint, to b: CGPoint, via: [CGPoint], holdMs: Double, pa
     return ["steps": steps, "moveMs": Int(move.rounded()), "holdMs": Int(hold.rounded()), "pauseMs": Int(pause.rounded()), "totalMs": Int(t.rounded()), "events": events]
 }
 
-/// Posts a drag plan (the real mouse moves; human_mode only changes how the pointer gets to the start).
+/// Posts a drag plan (the real mouse moves; human_mode only changes how the pointer gets to the start). Between events
+/// it looks for the emergency stop; a stop (or SIGTERM) lets the button and the modifier keys go before it ends.
 func runDrag(_ events: [[String: Any]]) {
     let src = CGEventSource(stateID: .hidSystemState)
+    let wasActive = inputActive
+    inputActive = true
+    defer { inputActive = wasActive }
     for e in events {
+        checkStop()
         let wait = e["wait"] as? Double ?? 0
-        if wait > 0 { usleep(UInt32(wait * 1000)) }
+        if wait > 0 { nap(UInt32(wait * 1000)) }
         let p = CGPoint(x: e["x"] as? Double ?? 0, y: e["y"] as? Double ?? 0)
         let flags = CGEventFlags(rawValue: UInt64(e["flags"] as? Int ?? 0))
         let type = e["type"] as? String ?? ""
@@ -657,15 +1125,48 @@ func runDrag(_ events: [[String: Any]]) {
         case "keyDown", "keyUp":
             guard let m = DRAG_MODS[e["key"] as? String ?? ""], let k = CGEvent(keyboardEventSource: src, virtualKey: m.key, keyDown: type == "keyDown") else { continue }
             k.flags = flags
-            k.post(tap: .cghidEventTap)
+            post(k)
+            if type == "keyDown" { heldKeys.append(m.key) } else { heldKeys.removeAll { $0 == m.key } }
         default:
             let kind: CGEventType = type == "down" ? .leftMouseDown : type == "up" ? .leftMouseUp : .leftMouseDragged
             guard let m = CGEvent(mouseEventSource: src, mouseType: kind, mouseCursorPosition: p, mouseButton: .left) else { continue }
             m.setIntegerValueField(.mouseEventClickState, value: 1)
             m.flags = flags
-            m.post(tap: .cghidEventTap)
+            post(m)
+            if type == "down" { heldButtonAt = p } else if type == "up" { heldButtonAt = nil }
         }
     }
+}
+
+/// Who is on top at a screen point: the pid of what a real click there would hit. A window drawn by a helper process
+/// (Steam's page: "Steam Helper") may answer no accessibility question; then the topmost ordinary window under the point tells.
+func topOwnerPid(at point: CGPoint) -> pid_t {
+    var found: AXUIElement?
+    var owner: pid_t = 0
+    if AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &found) == .success, let el = found { AXUIElementGetPid(el, &owner) }
+    if owner == 0 {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        if let top = list.first(where: { d in
+            guard (d[kCGWindowLayer as String] as? Int) == 0, let b = d[kCGWindowBounds as String] as? NSDictionary,
+                  let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { return false }
+            return r.contains(point)
+        }), let p = top[kCGWindowOwnerPID as String] as? pid_t { owner = p }
+    }
+    return owner
+}
+
+/// A helper process counts as the app that owns it.
+func ownerOrSelf(_ p: pid_t) -> pid_t {
+    NSRunningApplication(processIdentifier: p).flatMap(ownerApp(of:))?.processIdentifier ?? p
+}
+
+/// A real click at `point` meant for app `pid` must not land on another app's window that covers it: nil when it
+/// is safe, else the NOT_FRONT message (what is on top). Shared by `press` (after AXPress failed) and `pressat`.
+func coverProblem(pid: pid_t, at point: CGPoint) -> String? {
+    let owner = topOwnerPid(at: point)
+    if owner == pid || ownerOrSelf(owner) == pid { return nil }
+    let under = owner == 0 ? "" : NSRunningApplication(processIdentifier: owner)?.localizedName.map { " (\($0))" } ?? ""
+    return "Tıklanmadı: öğenin üstünde başka bir pencere var\(under)."
 }
 
 func center(_ el: AXUIElement) -> CGPoint? {
@@ -1284,13 +1785,16 @@ case "tree":
 case "press":
     let expect = option("--expect")
     guard let path = args.first else { fail("Yol verilmedi.", code: "BAD_ARGS") }
-    let el = resolve(path, targetApp(pid: pidOpt, name: appOpt))
+    let app = targetApp(pid: pidOpt, name: appOpt)
+    let el = resolve(path, app)
     if let expect, !expect.isEmpty, !labelOf(el).lowercased().contains(expect.lowercased()) {
         fail("Pencere değişmiş: \(path) artık \"\(expect)\" değil. Yeniden oku.", code: "STALE")
     }
     if AXUIElementPerformAction(el, kAXPressAction as CFString) == .success {
         emit(["ok": true, "method": "AXPress"])
     } else if let p = center(el) {
+        // no accessibility press: a real click, only when nothing of another app covers the element
+        if let problem = coverProblem(pid: app.processIdentifier, at: p) { fail(problem, code: "NOT_FRONT") }
         click(p)
         emit(["ok": true, "method": "click", "x": whole(p.x), "y": whole(p.y)])
     } else {
@@ -1327,14 +1831,97 @@ case "setvalue":
     emit(["ok": true, "method": method, "value": text(attribute(el, "AXValue")) ?? ""])
 
 case "type":
+    // type <text> [--no-front-check] [--dry-run | --simulate [--pace-ms N] [--fake-front FILE]]: the text goes to the app in
+    // front; between chunks (whole characters, at most 16 UTF-16 units) the emergency stop and the front app are looked at.
+    // --dry-run prints the chunks; --simulate runs the loop and posts nothing (tests).
+    let dry = flag("--dry-run"), simulate = flag("--simulate"), noFrontCheck = flag("--no-front-check")
+    let paceText = option("--pace-ms"), fakeFront = option("--fake-front"), forHandry = flag("--front-is-handry")
     guard let s = args.first else { fail("Metin verilmedi.", code: "BAD_ARGS") }
-    typeText(s)
-    emit(["ok": true])
+    if dry {
+        let lines = s.components(separatedBy: "\n")
+        let chunks = lines.map { textChunks($0) }
+        emit(["ok": true, "dryRun": true, "lines": lines.count, "chars": s.count,
+              "chunks": chunks.map { line in line.map { ["text": unitsText($0.units), "units": $0.units.count, "chars": $0.chars] as [String: Any] } },
+              "maxUnits": chunks.flatMap { $0 }.map { $0.units.count }.max() ?? 0])
+        break
+    }
+    if simulate {
+        simulating = true
+        simulatePace = paceText.flatMap { Double($0) }.map { UInt32(max(0, $0) * 1000) }
+        fakeFrontFile = fakeFront
+    }
+    let result = typeText(s, frontCheck: !noFrontCheck, forHandry: forHandry)
+    var out: [String: Any] = ["ok": true, "typed": result.typed]
+    if simulate { out["simulated"] = true; out["chunks"] = result.chunks; out["posted"] = simulatedPosts; out["marked"] = simulatedMarked }
+    emit(out)
 
 case "key":
     guard let combo = args.first else { fail("Tuş verilmedi.", code: "BAD_ARGS") }
+    if flag("--simulate") { simulating = true } // tests: the key goes through the same loop and is not posted
     sendKey(combo)
-    emit(["ok": true])
+    emit(simulating ? ["ok": true, "simulated": true, "posted": simulatedPosts, "marked": simulatedMarked] as [String: Any] : ["ok": true] as [String: Any])
+
+case "keyplan":
+    // keyplan <combo> [--layout ID]: dry; which key code and flags the combo would press on the layout in use (or on
+    // the layout with this id, installed or not: nothing is switched). keyplan --table: the unmodified character of every key.
+    let layoutId = option("--layout")
+    if flag("--table") {
+        guard let layout = layoutId.flatMap(layoutNamed) ?? (layoutId == nil ? currentLayout() : nil) else { fail("Klavye düzeni bulunamadı: \(layoutId ?? "?")", code: "NO_LAYOUT") }
+        emit(["layout": layout.id, "ascii": layout.ascii, "base": Dictionary(uniqueKeysWithValues: layout.table().map { (String($0.key), $0.value) })])
+        break
+    }
+    guard let combo = args.first else { fail("Tuş verilmedi.", code: "BAD_ARGS") }
+    // The first CGEvent of a process sets up the event system (~20 ms); a key press pays it anyway. "ms" is the
+    // lookup after that (the layout, ~400 translations at most), "setupMs" the setup.
+    let t00 = Date()
+    _ = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: 0, keyDown: true)
+    let t0 = Date()
+    let plan = planKey(combo, layoutId: layoutId)
+    var out: [String: Any] = ["ok": true, "dryRun": true, "combo": combo, "code": Int(plan.code), "flags": Int(plan.flags.rawValue), "modifiers": flagNames(plan.flags), "via": plan.via]
+    if let l = plan.layout { out["layout"] = l; out["layer"] = plan.layer }
+    out["ms"] = (Date().timeIntervalSince(t0) * 1000 * 100).rounded() / 100
+    out["setupMs"] = (t0.timeIntervalSince(t00) * 1000).rounded()
+    emit(out)
+
+case "cover":
+    // cover <x> <y> [--pid N]: dry; who is on top at a screen point and, with --pid, whether a click there meant for that
+    // app would be refused (another app's window covers it): the check `press` and `pressat` make before a real click.
+    guard args.count >= 2, let x = Double(args[0]), let y = Double(args[1]) else { fail("Kullanım: cover <x> <y> [--pid N]", code: "BAD_ARGS") }
+    let point = CGPoint(x: x, y: y)
+    let top = topOwnerPid(at: point)
+    var out: [String: Any] = ["ok": true, "dryRun": true, "frontPid": Int(frontOwnerPid() ?? 0), "topPid": Int(top), "topApp": NSRunningApplication(processIdentifier: top)?.localizedName ?? "", "ownerPid": Int(ownerOrSelf(top))]
+    if let pidOpt, let pid = pid_t(pidOpt) {
+        let problem = coverProblem(pid: pid, at: point)
+        out["covered"] = problem != nil
+        if let problem { out["message"] = problem }
+    }
+    emit(out)
+
+case "axrecord":
+    // axrecord --pid N --attr A: writes the record `ax-switched.json` takes when Handry switches an attribute on (tests; nothing is switched).
+    guard let pidText = pidOpt, let pid = pid_t(pidText), let attr = option("--attr") else { fail("Kullanım: axrecord --pid N --attr A", code: "BAD_ARGS") }
+    recordSwitch(pid: pid, started: startedMs(pid), bundleId: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "", attribute: attr)
+    emit(["ok": true, "file": switchedFilePath, "started": startedMs(pid)])
+
+case "axrestore":
+    // axrestore [--dry-run]: switches off what Handry switched on (`ax-switched.json`) in processes that are still the
+    // same ones (pid and start time); the record is emptied. A process that is gone, or that took the switch away, is only dropped.
+    let dry = flag("--dry-run")
+    let entries = readSwitched()
+    var restored = 0, gone = 0, failed = 0
+    var detail: [[String: Any]] = []
+    for e in entries {
+        guard let pid = (e["pid"] as? NSNumber)?.int32Value, let attr = e["attribute"] as? String, let started = (e["started"] as? NSNumber)?.int64Value else { gone += 1; continue }
+        let same = (kill(pid, 0) == 0 || errno == EPERM) && startedMs(pid) == started
+        var row: [String: Any] = ["pid": Int(pid), "attribute": attr, "bundleId": e["bundleId"] as? String ?? "", "sameProcess": same]
+        if !same { gone += 1; row["result"] = "gone" }
+        else if dry { row["result"] = "would restore" }
+        else if AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), attr as CFString, kCFBooleanFalse) == .success { restored += 1; row["result"] = "restored" }
+        else { failed += 1; row["result"] = "failed" }
+        detail.append(row)
+    }
+    if !dry { editSwitched { $0.removeAll() } }
+    emit(["ok": true, "dryRun": dry, "recorded": entries.count, "restored": restored, "gone": gone, "failed": failed, "entries": detail])
 
 case "click":
     // click <x> <y> [--pid N]: with --pid, only when that app is in front and
@@ -1343,20 +1930,7 @@ case "click":
     guard args.count >= 2, let x = Double(args[0]), let y = Double(args[1]) else { fail("Kullanım: click <x> <y>", code: "BAD_ARGS") }
     if let pidOpt, let pid = pid_t(pidOpt) {
         let front = NSWorkspace.shared.frontmostApplication
-        var found: AXUIElement?
-        var owner: pid_t = 0
-        if AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(x), Float(y), &found) == .success, let el = found { AXUIElementGetPid(el, &owner) }
-        // A window drawn by a helper process (Steam's page: "Steam Helper") may answer no accessibility question: then the
-        // topmost window under the point tells whose it is. A helper counts as the app that owns it.
-        if owner == 0 {
-            let point = CGPoint(x: x, y: y)
-            let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-            if let top = list.first(where: { d in
-                guard (d[kCGWindowLayer as String] as? Int) == 0, let b = d[kCGWindowBounds as String] as? NSDictionary,
-                      let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { return false }
-                return r.contains(point)
-            }), let p = top[kCGWindowOwnerPID as String] as? pid_t { owner = p }
-        }
+        let owner = topOwnerPid(at: CGPoint(x: x, y: y))
         let mapped = { (p: pid_t) -> pid_t in NSRunningApplication(processIdentifier: p).flatMap(ownerApp(of:))?.processIdentifier ?? p }
         guard let front, front.processIdentifier == pid || mapped(front.processIdentifier) == pid, owner == pid || mapped(owner) == pid else {
             let under = NSRunningApplication(processIdentifier: owner)?.localizedName ?? "başka bir şey"
@@ -1369,6 +1943,7 @@ case "click":
 case "glide":
     // glide <x> <y> [--trace]: only moves the pointer. --trace reports what the pointer really did.
     guard args.count >= 2, let x = Double(args[0]), let y = Double(args[1]) else { fail("Kullanım: glide <x> <y>", code: "BAD_ARGS") }
+    if flag("--simulate") { simulating = true; simulatePace = option("--pace-ms").flatMap { Double($0) }.map { UInt32(max(0, $0) * 1000) } }
     let from = cursorPosition(), started = Date()
     glide(to: CGPoint(x: x, y: y))
     let final = cursorPosition()
@@ -1383,6 +1958,7 @@ case "scroll":
     let at = option("--at")?.split(separator: ",").compactMap { Double($0) }
     let dy = Int32(args.first ?? "") ?? -300
     let dx = Int32(args.count > 1 ? args[1] : "") ?? 0
+    if flag("--simulate") { simulating = true } // tests: nothing is posted
     if let at, at.count == 2 {
         glide(to: CGPoint(x: at[0], y: at[1]))
         usleep(humanPace ? UInt32(randomIn(0.06, 0.16) * 1_000_000) : 60000)
@@ -1390,10 +1966,11 @@ case "scroll":
     // In steps like a real wheel: some apps drop one huge event.
     let steps = max(1, Int((max(abs(dy), abs(dx)) + 199) / 200))
     for _ in 0..<steps {
-        CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy / Int32(steps), wheel2: dx / Int32(steps), wheel3: 0)?.post(tap: .cghidEventTap)
-        usleep(16000)
+        checkStop() // the user touching the mouse ends a long scroll too
+        if let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy / Int32(steps), wheel2: dx / Int32(steps), wheel3: 0) { post(e) }
+        usleep(simulating ? 1000 : 16000)
     }
-    emit(["ok": true])
+    emit(simulating ? ["ok": true, "simulated": true, "posted": simulatedPosts, "marked": simulatedMarked] as [String: Any] : ["ok": true] as [String: Any])
 
 case "drag":
     // drag <x1> <y1> <x2> <y2> [--via x,y;x,y…] [--hold ms] [--pause ms] [--ms move-ms] [--mods alt,cmd,shift,ctrl]
@@ -1424,6 +2001,16 @@ case "drag":
     plan["from"] = [x1, y1]; plan["to"] = [x2, y2]; plan["via"] = via.map { [Double($0.x), Double($0.y)] }; plan["modifiers"] = mods
     if dry {
         plan["ok"] = true; plan["dryRun"] = true
+        emit(plan)
+        break
+    }
+    // --simulate [--pace-ms N]: the events are run through the same loop (stop checks, held button and keys) and not posted
+    if flag("--simulate") {
+        simulating = true
+        simulatePace = option("--pace-ms").flatMap { Double($0) }.map { UInt32(max(0, $0) * 1000) }
+        runDrag(plan["events"] as? [[String: Any]] ?? [])
+        plan.removeValue(forKey: "events")
+        plan["ok"] = true; plan["simulated"] = true; plan["posted"] = simulatedPosts; plan["marked"] = simulatedMarked
         emit(plan)
         break
     }
@@ -1842,13 +2429,10 @@ case "pressat":
     }
     if pressOnly { fail("Bu öğeye erişilebilirlikle basılamıyor.", code: "PRESS_FAILED") }
     guard let middle = center(el) else { fail("Öğeye basılamadı.", code: "PRESS_FAILED") }
-    var onTop: AXUIElement?
-    var owner: pid_t = 0
-    if AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(middle.x), Float(middle.y), &onTop) == .success, let t = onTop { AXUIElementGetPid(t, &owner) }
-    guard owner == pid else { fail("Tıklanmadı: öğenin üstünde başka bir pencere var.", code: "NOT_FRONT") }
+    if let problem = coverProblem(pid: pid, at: middle) { fail(problem, code: "NOT_FRONT") }
     click(middle)
     emit(["ok": true, "method": "click", "x": whole(middle.x), "y": whole(middle.y), "control": info])
 
 default:
-    emit(["commands": ["trusted", "apps", "frontmost", "visible", "tree", "press", "focus", "setvalue", "type", "key", "click", "drag", "scroll", "activate"]])
+    emit(["commands": ["trusted", "apps", "frontmost", "visible", "tree", "press", "focus", "setvalue", "type", "key", "keyplan", "click", "drag", "scroll", "activate", "axrestore"]])
 }

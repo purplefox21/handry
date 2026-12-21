@@ -54,6 +54,12 @@
       </div>
     </header>
 
+    <div class="update-banner" id="updateBanner" role="status" hidden>
+      <span class="update-text" id="updateText"></span>
+      <a class="btn btn-ghost" id="updateOpen" href="#" target="_blank" rel="noopener" data-en="Download page">İndirme sayfası</a>
+      <button class="btn btn-ghost" id="updateLater" type="button" data-en="Later">Sonra</button>
+    </div>
+
     <main class="chat" id="chat">
       <div class="chat-inner">
         <section class="welcome" id="welcome">
@@ -200,6 +206,18 @@
         </div>
         <p class="setting-help" id="jevNote" role="status" hidden></p>
         <p class="setting-help" data-en="With a Jev key, page details go to Jev for picking buttons. The key stays on your Mac in ~/.jevis/.env; a new key works at once, no restart.">Jev anahtarı varken düğme seçmek için sayfa ayrıntıları Jev'e gider. Anahtar Mac'inde ~/.jevis/.env dosyasında kalır; yeni anahtar hemen çalışır, yeniden başlatma gerekmez.</p>
+      </section>
+      <section class="setting" id="updateSection">
+        <h3 data-en="Updates">Güncelleme</h3>
+        <label class="switch-row">
+          <span><strong data-en="Look for a new version once a day">Günde bir kez yeni sürüm var mı diye bak</strong><small data-en="Only shows a quiet line when one is out. Nothing is downloaded or installed by itself.">Yenisi varsa sessiz bir satır gösterir. Kendiliğinden hiçbir şey indirilmez ya da kurulmaz.</small></span>
+          <input type="checkbox" id="updateToggle" checked><span class="switch" aria-hidden="true"></span>
+        </label>
+        <div class="voice-row">
+          <button class="btn btn-ghost" id="updateCheckBtn" type="button" data-en="Check now">Şimdi denetle</button>
+        </div>
+        <p class="setting-help" id="updateNote" role="status" hidden></p>
+        <p class="setting-help" data-en="What is sent: two plain requests to handry.purpfox.studio (the file with the newest version number and its signature), with no version, no ID and no cookie. The answer is checked against a key built into {{APP}}.">Giden: handry.purpfox.studio'ya iki düz istek (en yeni sürüm numarasının olduğu dosya ve imzası); sürüm, kimlik ya da çerez yok. Cevap, {{APP_DAT}} gömülü bir anahtarla doğrulanır.</p>
       </section>
       <section class="setting">
         <h3 data-en="Status">Durum</h3>

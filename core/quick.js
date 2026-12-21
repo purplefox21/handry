@@ -23,7 +23,10 @@ import { resolveName, lookup, soundsLike, getIndex } from './computer.js';
 import { memoryCommand } from './memory.js';
 import { watchCommand } from './watch.js';
 import { presetCommand } from './presets.js';
-import { profileCommand, isProfileStep, knownFront } from './profiles.js';
+import { showOnlyOn } from './show-only.js';
+import { profileCommand, isProfileStep, knownFront, effectiveFront, profileFor } from './profiles.js';
+import { addressIn } from './webaddress.js';
+import { keyFits, keyNeedsApp } from './appkeys.js';
 
 const lower = s => String(s ?? '').toLocaleLowerCase('tr').replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim();
 /** A word or phrase on its own (JavaScript's \b does not know Turkish letters). */
@@ -38,8 +41,8 @@ const QUESTION = /\?\s*$|(?<![\p{L}])(?:neden|niye|niçin|nasıl|ne zaman|why|ho
 // ---------------------------------------------------------------------------------------------------------------
 // Amounts
 
-const DOWN = 'kıs\\p{L}*|kis|azalt\\p{L}*|düşür\\p{L}*|indir\\p{L}*|karart\\p{L}*|down|lower|quieter|dimmer|darker|decrease|reduce';
-const UP = 'aç|açar mısın|açsana|aç biraz|yükselt\\p{L}*|artır\\p{L}*|arttır\\p{L}*|çoğalt\\p{L}*|parlat\\p{L}*|aydınlat\\p{L}*|up|louder|higher|brighter|increase|raise|turn it up';
+const DOWN = 'dim|kıs\\p{L}*|kis|azalt\\p{L}*|düşür\\p{L}*|indir\\p{L}*|karart\\p{L}*|down|lower|quieter|dimmer|darker|decrease|reduce';
+const UP = 'brighten|aç|açar mısın|açsana|aç biraz|yükselt\\p{L}*|artır\\p{L}*|arttır\\p{L}*|çoğalt\\p{L}*|parlat\\p{L}*|aydınlat\\p{L}*|up|louder|higher|brighter|increase|raise|turn it up';
 const FULL = 'f[uü]ll?[eaə]\\p{L}*|f[uü]ll|max|maks|maksimum|maximum|en yüksek\\p{L}*|en yükseğe|en fazla\\p{L}*|son ses|loudest|brightest|all the way up|full volume|full brightness';
 const ZERO = 'sıfır\\p{L}*|zero|en düşük\\p{L}*|en düşüğe|en az\\p{L}*|en kısık|lowest|all the way down|completely down';
 const TO_END = 'sonuna kadar|sonuna dek|tamamen|bütünüyle|tam|all the way|completely|fully';
@@ -80,7 +83,7 @@ function volumeRule(c) {
   if (has(c, 'sesi geri aç|sesi tekrar aç|sesi açık hale getir|unmute|sesi geri getir')) return { route: 'mute', args: { unmute: true } };
   const noun = has(c, VOLUME_NOUN) || /turn (?:it|the (?:volume|sound|music)) (?:up|down)|^(?:louder|quieter)\b/.test(c);
   // slang said alone: "fulle", "fulle şunu"
-  const bare = !noun && c.split(' ').length <= 2 && has(c, FULL) && !has(c, BRIGHT_NOUN);
+  const bare = !noun && c.split(' ').length <= 2 && has(c, FULL) && !has(c, BRIGHT_NOUN) && !has(c, 'screen|ekran\\p{L}*|window|pencere\\p{L}*|size|boyut\\p{L}*|page|sayfa\\p{L}*');
   if (!noun && !bare) return null;
   if (has(c, BRIGHT_NOUN) || has(c, 'ayar\\p{L}*|settings|bölme\\p{L}*')) return null; // "ses ayarlarını aç" is the Settings pane
   if (has(c, 'şarkı\\p{L}*|müzi\\p{L}*|spotify|song|music|tanı\\p{L}*|kayd\\p{L}*|kayıt|record\\p{L}*|not\\p{L}*|mesaj\\p{L}*|neden|niye|why')) return null;
@@ -89,7 +92,7 @@ function volumeRule(c) {
 }
 
 function brightnessRule(c) {
-  const noun = has(c, BRIGHT_NOUN) || has(c, 'ekranı (?:\\p{L}+ )?(?:karart|parlat|aydınlat)\\p{L}*|(?:make the )?screen (?:brighter|dimmer|darker)');
+  const noun = has(c, BRIGHT_NOUN) || has(c, 'ekranı (?:\\p{L}+ )?(?:karart|parlat|aydınlat)\\p{L}*|(?:make the )?screen (?:brighter|dimmer|darker)|(?:dim|brighten) (?:the |my )?(?:screen|display)');
   if (!noun || has(c, 'ayar\\p{L}*|settings')) return null;
   const amount = amountOf(c);
   return amount ? { route: 'brightness', args: amount } : null;
@@ -160,17 +163,23 @@ function namesIn(text, verbRe) {
   return { found, kinds };
 }
 
-function openRule(c, text, { siteIn = () => null } = {}) {
+function openRule(c, text, { siteIn = () => null, siteKey = () => null } = {}) {
   if (!has(c, OPEN)) return null;
-  // a web address said as it is: "github.com'a git"
-  const domain = text.match(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\b/i)?.[0];
-  if (domain && /\.[a-z]{2,}$/i.test(domain) && words(text).length <= 4) return { route: 'web_open', args: { url: domain } };
+  // "masaüstünü göster" is "show the desktop" (the windows out of the way), not the Desktop folder: the brain
+  if (has(c, `masaüstü${W} göster${W}|masa üstü${W} göster${W}|show (?:the |my )?desktop`)) return null;
+  // a web address said as it is: "github.com'a git". A dotted name that is no address ("rapor.pdf", "main.py") is a
+  // file: it goes on to the names below (the index); when it isn't found there, it is left to the brain
+  const address = addressIn(text);
+  if (address?.kind === 'site' && words(text).length <= 4) return { route: 'web_open', args: { url: address.token } };
   const n = namesIn(text, OPEN);
   if (!n) {
     // a well-known site by its name ("YouTube'u aç") when nothing else is said
     const site = siteIn(text);
     const rest = words(text).filter(w => !new RegExp(`^(?:${OPEN})$`, 'iu').test(lower(w)) && !isFiller(w) && !KIND_WORDS.some(([re]) => re.test(lower(w))));
-    if (site && rest.length <= 2) {
+    // the site's own name and a browser are all that may be left ("youtube'da lofi aç" says more than opening YouTube)
+    const own = fold(siteKey(text) || '').split(' ');
+    const more = rest.filter(w => { const stem = fold(w); return !own.includes(stem) && !BROWSER_NAMES[lower(w).replace(/['’]\p{L}*$/u, '')] && !/^(?:yeni|new|sekme\p{L}*|tab|pencere\p{L}*|window)$/u.test(stem); });
+    if (site && rest.length <= 2 && !more.length) {
       // "Safari'den Trendyol'u aç": in that browser
       const browser = rest.map(w => BROWSER_NAMES[lower(w).replace(/['’]\p{L}*$/u, '')]).find(Boolean);
       return { route: 'web_open', args: browser ? { url: site, app: browser } : { url: site } };
@@ -319,7 +328,7 @@ const KEY_ACTIONS = [
   [`kaydet${W}|save(?: (?:it|this))?`, { keys: 'cmd+s', tr: 'Kaydedildi', en: 'Saved' }],
   [`(?:sayfada )?bul|ara(?:ma)? kutusu${W} aç${W}|find(?: on (?:the )?page)?`, { keys: 'cmd+f', tr: 'Arama açıldı', en: 'Find opened' }],
   [`(?:uygulama${W} |program${W} )?(?:değiştir|arasında geç)|önceki uygulama${W}(?: geç${W})?|switch app|previous app`, { keys: 'cmd+tab', tr: 'Önceki uygulamaya geçildi', en: 'Switched to the previous app' }],
-  [`spotlight${W}(?: aç${W})?|arama${W} aç`, { keys: 'cmd+space', tr: 'Spotlight açıldı', en: 'Spotlight opened' }]
+  [`spotlight${W}(?: aç${W})?|(?:open |show |launch )?spotlight(?: search)?|arama${W} aç`, { keys: 'cmd+space', tr: 'Spotlight açıldı', en: 'Spotlight opened' }]
 ];
 // single keys: "enter'a bas", "escape", "tab'a bas", "boşluğa bas", "aşağı ok", "sil"
 const NAMED_KEYS = [
@@ -337,17 +346,22 @@ const NAMED_KEYS = [
 const PRESS_VERB = `(?:bas|basar mısın|basıver|basın|tıkla|vur|yap|press|hit|tap)`;
 
 function keyRule(c) {
+  // "3 kere aşağı ok", "iki kere geri al", "undo twice": the count before the key
+  // (English also after: "undo twice", "paste three times")
+  const times = c.match(/^(\d{1,2}|iki|üç|dört|beş|two|three|four|five)\s+(?:kere|kez|defa|times?)\s+/u);
+  const after = !times && c.match(/\s+(?:(twice)|(\d{1,2}|two|three|four|five) times)$/u);
+  const count = times ? ({ iki: 2, üç: 3, dört: 4, beş: 5, two: 2, three: 3, four: 4, five: 5 }[times[1]] || Number(times[1])) : after ? (after[1] ? 2 : ({ two: 2, three: 3, four: 4, five: 5 }[after[2]] || Number(after[2]))) : 1;
   // a whole short sentence that is one of the actions ("kopyala", "bunu kopyala", "şunu yapıştır", "hepsini seç")
-  const bare = c.replace(/^(?:bunu|şunu|onu|bunları|şuraya|buraya|bu yazıyı|seçili olanı|seçileni|seçimi|dosyayı|belgeyi|değişiklikleri|please|just|now)\s+/u, '').replace(/\s+(?:lütfen|please|hemen|şimdi)$/u, '');
+  const bare = (times ? c.slice(times[0].length) : after ? c.slice(0, -after[0].length) : c).replace(/^(?:bunu|şunu|onu|bunları|şuraya|buraya|bu yazıyı|seçili olanı|seçileni|seçimi|dosyayı|belgeyi|değişiklikleri|please|just|now)\s+/u, '').replace(/\s+(?:lütfen|please|hemen|şimdi)$/u, '');
   for (const [re, action] of KEY_ACTIONS) {
-    if (new RegExp(`^(?:${re})$`, 'iu').test(bare)) return { route: 'window_action', args: action };
+    if (new RegExp(`^(?:${re})$`, 'iu').test(bare)) return { route: 'window_action', args: times || after ? { ...action, times: Math.min(20, Math.max(1, count)) } : action };
   }
   // one key by its name, with or without "bas": "enter'a bas", "enter", "3 kere aşağı ok"
-  const times = c.match(/^(\d{1,2}|iki|üç|dört|beş|two|three|four|five)\s+(?:kere|kez|defa|times?)\s+/u);
-  const count = times ? ({ iki: 2, üç: 3, dört: 4, beş: 5, two: 2, three: 3, four: 4, five: 5 }[times[1]] || Number(times[1])) : 1;
-  const body = (times ? c.slice(times[0].length) : c).replace(/^(?:press|hit|tap)\s+(?:the\s+)?/u, '').replace(new RegExp(`(?:['’]?\\p{L}{0,3})?\\s+${PRESS_VERB}$`, 'u'), '').replace(/\s+(?:tuşu|tuşuna|key)$/u, '').trim();
+  // (the suffix of "enter'a bas" goes with its apostrophe only: "boşluk bas" must keep its "luk")
+  const body = (times ? c.slice(times[0].length) : c).replace(/^(?:press|hit|tap)\s+(?:the\s+)?/u, '').replace(new RegExp(`(?:['’]\\p{L}{0,3})?\\s+${PRESS_VERB}$`, 'u'), '').replace(/\s+(?:tuşu|tuşuna|key)$/u, '').trim();
   for (const [re, key, label] of NAMED_KEYS) {
-    if (!new RegExp(`^(?:${re})(?:['’]\\p{L}*)?$`, 'iu').test(body)) continue;
+    // (a suffix with its apostrophe, or one vowel / "ya, ye" stuck on as the speech recognizer writes it: "entera bas")
+    if (!new RegExp(`^(?:${re})(?:['’]\\p{L}*|[aeıiuü]|y[ae])?$`, 'iu').test(body)) continue;
     // "sil" and "space" alone are too easily something else: they need "bas" or a count ("sil" is fine: it removes one letter)
     const name = label;
     return { route: 'window_action', args: { keys: key, times: Math.min(20, Math.max(1, count)), tr: `${name}${count > 1 ? ` ×${count}` : ''} basıldı`, en: `Pressed ${name}${count > 1 ? ` ×${count}` : ''}` } };
@@ -496,6 +510,25 @@ function silentRule(c) {
   const on = new RegExp(`^sessiz mod(?:u)? (?:aç${W}|açar mısın|başlat${W}|etkinleştir${W})$|^sessiz moda (?:geç${W}|gir${W}|al)$|^(?:bana )?(?:ekrana )?yaz(?:arak|ıyla) (?:cevap ver${W}|cevapla${W}|yanıt ver${W}|anlat${W})$|^konuşma (?:da )?(?:ekrana )?yaz${W}(?: bana)?$|^(?:turn on |enable |switch to )(?:the )?silent mode$|^silent mode on$|^(?:answer|reply|respond) (?:in writing|by writing|on (?:the )?screen)$|^(?:don't|do not) (?:talk|speak)(?: and)? write(?: it)?(?: on (?:the )?screen)?$`, 'u');
   if (off.test(s)) return { route: 'silent', args: { on: false } };
   if (on.test(s)) return { route: 'silent', args: { on: true } };
+  return null;
+}
+
+// Show-only mode ("sadece göster", "bana göster, sen yapma", "show me, don't do it" / "sadece göster modunu kapat",
+// "tamam artık sen yap", "you can do it now"): Handry explains and draws, it does nothing itself (core/show-only.js,
+// guard/show-only.js). Whole sentences only: "bana hava durumunu göster", "show me the file", "sadece bunu göster" are
+// requests. The way out in plain words ("artık sen yap", "you can do it now") counts only while the mode is on; otherwise
+// it is just talk (an answer to a question) and goes on to the pilot.
+export function showOnlyRule(c) {
+  const s = String(c || '').toLocaleLowerCase('tr').replace(/[,;.!?]/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/ (?:lütfen|hadi|please)$/u, '').replace(/^(?:hadi|lütfen|please) /u, '');
+  const NAME = '(?:sadece|yalnızca) göster(?: modu(?:nu)?| moda| moduna)?';
+  const off = new RegExp(`^(?:sadece|yalnızca) göster modu(?:nu)? (?:kapat${W}|kapa|kapansın|bitir${W}|kaldır${W})$|^(?:sadece|yalnızca) göster modundan çık${W}$|^(?:sadece|yalnızca) göster (?:modu )?(?:olmasın|istemiyorum)$|^(?:turn off|disable|exit|leave|stop) (?:the )?show[ -]only(?: mode)?$|^show[ -]only(?: mode)? off$`, 'u');
+  // the way out in plain words: soft (only while the mode is on; otherwise it is just talk)
+  const soft = new RegExp(`^(?:(?:tamam|peki) (?:artık )?|artık )sen yap(?:abilirsin)?$|^(?:tamam |peki )?(?:artık )?yapabilirsin(?: artık)?$|^sen yap artık$|^(?:(?:okay|ok|alright) )?you can (?:do it|go ahead)(?: now)?$|^(?:(?:okay|ok|alright) )?(?:now )?you do it(?: now)?$|^(?:okay |ok )?go ahead and do it(?: now)?$`, 'u');
+  const on = new RegExp(`^${NAME}$|^${NAME} (?:aç${W}|açar mısın|başlat${W}|etkinleştir${W}|açık olsun|geç${W}|gir${W})$|^(?:bana )?göster(?: ama)?,? (?:sen )?yapma$|^(?:sen )?yapma(?: sadece| yalnızca)? (?:bana )?göster$|^(?:sadece|yalnızca) (?:bana )?göster,? (?:sen )?yapma$|^(?:just |only )?show me(?: how)?,? (?:but )?(?:don'?t|do not) (?:do (?:it|that|anything)|touch (?:anything|it))$|^(?:don'?t|do not) do (?:it|that|anything),? (?:just )?show me(?: how)?$|^(?:turn on|enable|switch to|start) (?:the )?show[ -]only(?: mode)?$|^show[ -]only(?: mode)?(?: on)?$`, 'u');
+  if (off.test(s)) return { route: 'show_only', args: { on: false } };
+  if (soft.test(s)) return showOnlyOn() ? { route: 'show_only', args: { on: false, soft: true } } : null;
+  if (on.test(s)) return { route: 'show_only', args: { on: true } };
   return null;
 }
 
@@ -656,19 +689,25 @@ function partScrollRule(c) {
 }
 
 function scrollRule(c) {
-  const verb = has(c, `kaydır${W}|kay|in|iner misin|çık|çıkar mısın|git|gel|scroll|go|move`);
+  // a page at a time: "bir sayfa aşağı", "sayfa yukarı", "page down", "yarım sayfa aşağı", "scroll down a page" (the
+  // verb may be left out when the page is named: it is the key's own name)
+  const halfPage = has(c, 'yarım sayfa|half (?:a )?page');
+  const wholePage = !halfPage && has(c, 'bir sayfa|sayfa kadar|tam sayfa|one page|a page|full page|(?:^|\\s)sayfa (?:aşağı|yukarı)|page (?:down|up)');
+  const verb = has(c, `kaydır${W}|kay|in|iner misin|çık|çıkar mısın|git|gel|scroll|go|move`) || ((halfPage || wholePage) && c.split(' ').length <= 5);
   const down = has(c, `aşağı${W}|alta|alt${W}|sona|sonuna|en son${W}|down|bottom`);
   const up = has(c, `yukarı${W}|üste|üst${W}|başa|başına|en baş${W}|up|top`);
   const side = has(c, 'sağa|right') ? 'right' : has(c, 'sola|left') ? 'left' : null;
   if (!verb || (!down && !up && !side)) return null;
   // only a scroll sentence: a page, an amount, a direction, the verb
-  const rest = c.split(' ').filter(w => !new RegExp(`^(?:sayfa${W}|ekran${W}|pencere${W}|liste${W}|biraz|azıcık|az|çok|epey|bayağı|baya|iyice|bir|bi|tık|sayfa|yarım|tam|kadar|doğru|en|daha|hızlı|yavaş|aşağı${W}|yukarı${W}|alta|alt${W}|üste|üst${W}|sona|sonuna|son${W}|başa|başına|baş${W}|sağa|sola|kaydır${W}|kay|in|iner|çık|çıkar|git|gel|mısın|misin|scroll|go|move|down|up|left|right|to|the|a|bit|little|lot|page|top|bottom|of|all|way|please|lütfen|hadi|şimdi|doğru)$`, 'u').test(w));
+  const rest = c.split(' ').filter(w => !new RegExp(`^(?:sayfa${W}|ekran${W}|pencere${W}|liste${W}|biraz|azıcık|az|çok|epey|bayağı|baya|iyice|bir|bi|tık|sayfa|yarım|tam|kadar|doğru|en|daha|hızlı|yavaş|aşağı${W}|yukarı${W}|alta|alt${W}|üste|üst${W}|sona|sonuna|son${W}|başa|başına|baş${W}|sağa|sola|kaydır${W}|kay|in|iner|çık|çıkar|git|gel|mısın|misin|scroll|go|move|down|up|left|right|to|the|a|one|half|bit|little|lot|page|top|bottom|of|all|way|please|lütfen|hadi|şimdi|doğru)$`, 'u').test(w));
   if (rest.length) return null;
   // "aşağı in" / "yukarı çık" need a scroll verb or an end, "git" alone with "yukarı" is fine too; a bare "in" is not enough
-  if (!has(c, `kaydır${W}|kay|scroll`) && !has(c, `in|iner misin|çık|çıkar mısın|git|gel|go`)) return null;
+  if (!has(c, `kaydır${W}|kay|scroll`) && !has(c, `in|iner misin|çık|çıkar mısın|git|gel|go`) && !halfPage && !wholePage) return null;
   const direction = side || (down ? 'down' : 'up');
   if (!side && has(c, `en alta|en aşağı${W}|sona|sonuna|en son${W}|en üste|en yukarı${W}|başa|başına|en baş${W}|bottom|top|all the way`)) return { route: 'scroll', args: { direction, end: true } };
-  const pixels = has(c, LITTLE) ? 220 : has(c, LOTS) ? 1400 : has(c, 'bir sayfa|sayfa kadar|a page') ? 800 : 600;
+  // a page is about 85 % of the front window's height when it is known (core/router.js), else 800 px; half a page 40 % / 400 px
+  if (wholePage || halfPage) return { route: 'scroll', args: { direction, pixels: halfPage ? 400 : 800, page: halfPage ? 0.4 : 0.85 } };
+  const pixels = has(c, LITTLE) ? 220 : has(c, LOTS) ? 1400 : 600;
   return { route: 'scroll', args: { direction, pixels } };
 }
 
@@ -695,17 +734,20 @@ const WINDOW_ACTIONS = [
   [`(?:bu |şu )?pencere(?!ler)${W} kapat${W}|close (?:this |the )?window`, { keys: 'cmd+w', tr: 'Pencere kapatıldı', en: 'Window closed' }],
   [`sonraki sekme${W}|bir sonraki sekme${W}|next tab`, { keys: 'ctrl+tab', tr: 'Sonraki sekme', en: 'Next tab' }],
   [`önceki sekme${W}|bir önceki sekme${W}|previous tab`, { keys: 'ctrl+shift+tab', tr: 'Önceki sekme', en: 'Previous tab' }],
-  [`(?:sayfa${W} )?yenile|reload|refresh(?: the page)?`, { keys: 'cmd+r', tr: 'Yenilendi', en: 'Reloaded' }],
-  [`(?:sayfada |bir sayfa )?geri git|geri dön|go back`, { keys: 'cmd+[', tr: 'Geri gidildi', en: 'Went back' }],
-  ['ileri git|go forward', { keys: 'cmd+]', tr: 'İleri gidildi', en: 'Went forward' }],
+  [`(?:sayfa${W} )?yenile|(?:sayfa${W} )?yeniden yükle|tazele|reload|refresh(?: the page)?`, { keys: 'cmd+r', tr: 'Yenilendi', en: 'Reloaded' }],
+  [`(?:sayfada |bir sayfa )?geri git|geri dön|geriye (?:dön|git)|(?:bir )?önceki sayfaya (?:git|dön)|go back`, { keys: 'cmd+[', tr: 'Geri gidildi', en: 'Went back' }],
+  ['ileri git|ileriye git|ileri dön|(?:bir )?sonraki sayfaya (?:git|geç)|go forward', { keys: 'cmd+]', tr: 'İleri gidildi', en: 'Went forward' }],
   [`tam ekran${W}|full ?screen`, { keys: 'ctrl+cmd+f', tr: 'Tam ekran', en: 'Full screen' }],
-  [`(?:pencere${W} )?küçült${W}|simge durumuna küçült|dock['’]?a (?:al|indir)|minimi[sz]e`, { arrange: 'kucult', tr: 'Küçültüldü', en: 'Minimized' }],
-  [`(?:pencere${W} )?(?:büyüt${W}|ekranı kaplasın|tüm ekrana yay)|maximi[sz]e`, { arrange: 'tam', tr: 'Büyütüldü', en: 'Maximized' }],
+  // (the window, not "yazıyı büyüt" / "resmi küçült": those are zoom, or the brain's)
+  [`pencere${W} (?:biraz )?küçült${W}|^küçült${W}$|simge durumuna küçült|dock['’]?a (?:al|indir)|minimi[sz]e`, { arrange: 'kucult', tr: 'Küçültüldü', en: 'Minimized' }],
+  [`pencere${W} (?:biraz )?büyüt${W}|^büyüt${W}$|ekranı kaplasın|tüm ekrana yay|maximi[sz]e`, { arrange: 'tam', tr: 'Büyütüldü', en: 'Maximized' }],
   [`(?:pencere${W} )?(?:sola yasla|sol yarı${W}|sola al|sola yerleştir)|(?:snap|move) (?:it )?(?:to the )?left|left half`, { arrange: 'sol', tr: 'Sola yaslandı', en: 'Snapped left' }],
   [`(?:pencere${W} )?(?:sağa yasla|sağ yarı${W}|sağa al|sağa yerleştir)|(?:snap|move) (?:it )?(?:to the )?right|right half`, { arrange: 'sag', tr: 'Sağa yaslandı', en: 'Snapped right' }],
   // every window of the front app ("pencereleri kapat", "bütün açık pencereleri kapat", "close all windows"): ⌥⌘W;
   // not in WINDOW_BY_NAME (no Jev choice), never looped or a trigger (CLOSES_ALL)
-  [`pencereler${W} (?:hepsini |tümünü |hep )?kapat${W}|close (?:all |every )(?:the |my |of the )?windows?|close (?:the |my )?windows`, { keys: 'cmd+alt+w', tr: 'Pencereler kapatıldı', en: 'Windows closed' }]
+  [`pencereler${W} (?:hepsini |tümünü |hep )?kapat${W}|close (?:all |every )(?:the |my |of the )?windows?|close (?:the |my )?windows`, { keys: 'cmd+alt+w', tr: 'Pencereler kapatıldı', en: 'Windows closed' }],
+  // the tab just closed ("kapattığım sekmeyi geri aç", "reopen closed tab"): ⌘⇧T in the browsers
+  [`(?:son )?kapat\\p{L}* sekme${W} (?:geri|tekrar|yeniden) (?:aç|getir)${W}|(?:geri|tekrar|yeniden) aç(?:ar mısın)? (?:son )?(?:kapat\\p{L}* )?sekme${W}|(?:reopen|restore|undo close(?:d)?) (?:the )?(?:last |recently )?(?:closed )?tab`, { keys: 'cmd+shift+t', tr: 'Kapanan sekme geri açıldı', en: 'Closed tab reopened' }]
 ];
 
 /** Keys that close every window at once: never repeated by a loop, never a trigger's command. */
@@ -717,15 +759,62 @@ export const WINDOW_BY_NAME = {
 };
 export const windowAction = name => WINDOW_ACTIONS[WINDOW_BY_NAME[name]]?.[1] || null;
 
-function windowRule(c, text) {
+function windowRule(c, text, front = null) {
   for (const [re, action] of WINDOW_ACTIONS) {
     if (!has(c, re)) continue;
     // "Chrome'da yeni sekme aç": in that app
     const app = words(text).map(w => (/['’](?:da|de|ta|te|nda|nde)$/iu.test(w) ? resolveName(w, { kinds: ['app'] }) : null)).find(Boolean)
       || (c.match(/\bin ([\p{L} ]+)$/iu) ? resolveName(c.match(/\bin ([\p{L} ]+)$/iu)[1], { kinds: ['app'] }) : null);
+    // "yenile", "geri git", "ileri git", "yeni sekme": ⌘R, ⌘[ ⌘] ⌘T are other things in other apps (⌘R is Reply in
+    // Mail): only to the app named, or the one in front (Handry's own bar: the one behind it), when the key means
+    // that there (core/appkeys.js); otherwise the brain, who sees the screen
+    if (keyNeedsApp(action.keys) && !keyFits(action.keys, app ? { app: app.target, bundleId: app.bundleId } : effectiveFront(front))) return null;
     return { route: 'window_action', args: { ...action, ...(app ? { app: app.target } : {}) } };
   }
   return null;
+}
+
+/** Does this sentence say a key that depends on the front app? (core/router.js then asks what is in front, cheaply.) */
+export function needsFront(text) {
+  const c = lower(text);
+  return WINDOW_ACTIONS.some(([re, a]) => keyNeedsApp(a.keys) && has(c, re)) || has(c, `yakınla\\p{L}*|uzakla\\p{L}*|zoom\\p{L}*`);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Zoom: "yakınlaştır", "uzaklaştır", "biraz yakınlaş", "normal boyut", "zoom in", "zoom out", "actual size". the keypad's
+// ⌘+ and ⌘- ("plus" / "minus", the same key on every layout: on Turkish-Q "=" is ⇧0, so ⌘= would not zoom) and ⌘0 to
+// the app in front. Not "imleci büyüt" (the big cursor, cursorRule) and not "pencereyi büyüt" (windowRule). Where
+// the app in front has a profile with its own zoom commands (DaVinci Resolve) the profile answers, not this.
+const ZOOM_OBJECT = '(?:ekranı|sayfayı|yazıyı|yazıları|metni|görüntüyü|resmi|haritayı|belgeyi|fontu|yazı boyutunu|yazı tipini|bunu|şunu|onu|şu|bu|zaman çizelgesini|çizelgeyi|the (?:screen|page|text|font|image|picture|map|writing|document)|it|this|that)';
+const ZOOM_SOFT = '(?:lütfen|hadi|şimdi|biraz|azıcık|bi tık|bir tık|bir|bi|hafif|hafifçe|çok|epey|bayağı|baya|iyice|daha|da|please|just|a bit|a little|a lot|slightly|much|more|even|again|some|bakalım)';
+const ZOOM_END = '(?:sana|ır mısın|ır mısınız|abilir misin|abilir misiniz|ın|ıver|alım|ar mısın)?';
+const ZOOM_IN = `(?:yakınlaş|yakınlaştır|yaklaş)${ZOOM_END}|zoom(?:u)? (?:yap|et|in)|zoom in|(?:yazıyı|yazıları|yazı boyutunu|yazı tipini|metni|fontu|sayfayı|görüntüyü|resmi|haritayı|belgeyi) (?:biraz |azıcık |iyice |çok )?büyüt(?:sene|sana|ür müsün)?|make (?:the )?(?:text|font|page|image|picture|map|writing|document) (?:a bit |a little |much |slightly )?(?:bigger|larger)`;
+const ZOOM_OUT = `(?:uzaklaş|uzaklaştır)${ZOOM_END}|zoom(?:u)? out|zoom out|(?:yazıyı|yazıları|yazı boyutunu|yazı tipini|metni|fontu|sayfayı|görüntüyü|resmi|haritayı|belgeyi) (?:biraz |azıcık |iyice |çok )?küçült(?:sene|sana|ür müsün)?|make (?:the )?(?:text|font|page|image|picture|map|writing|document) (?:a bit |a little |much |slightly )?smaller`;
+const ZOOM_RESET = `(?:normal|gerçek|asıl|varsayılan|orijinal|%\\s?100|yüzde yüz) boyut(?:a|u)?(?: (?:getir|yap|olsun|döndür|dön|sıfırla))?|boyutu sıfırla|(?:yakınlaştırmayı|zoomu|zoom'u|zoom|yakınlaştırma) sıfırla|zoom(?:u)? normal(?:e)?(?: yap| getir)?|actual size|normal size|(?:reset|default) (?:the )?zoom|zoom (?:to )?(?:normal|actual size|100\s?%|reset)`;
+const ZOOM_NUM = { iki: 2, üç: 3, dört: 4, beş: 5, two: 2, three: 3, four: 4, five: 5 };
+
+function zoomRule(c, front = null) {
+  let s = c.replace(/[,;]+/g, ' ').replace(/\s+/g, ' ').trim();
+  let times = null;
+  const count = s.match(/(?:^|\s)(\d{1,2}|iki|üç|dört|beş|two|three|four|five)\s+(?:kere|kez|defa|times?)(?=\s|$)/u);
+  if (count) { times = ZOOM_NUM[count[1]] || Number(count[1]); s = s.replace(count[0], ' ').replace(/\s+/g, ' ').trim(); }
+  const lots = has(s, 'çok|epey|bayağı|baya|iyice|a lot|much|way');
+  const soft = new RegExp(`^(?:${ZOOM_SOFT}\\s+)*`, 'iu');
+  const objects = new RegExp(`^(?:${ZOOM_OBJECT}\\s+)?`, 'iu');
+  const body = s.replace(soft, '').replace(objects, '').replace(soft, '').replace(new RegExp(`(?:\\s+${ZOOM_SOFT})+$`, 'iu'), '').trim();
+  const whole = re => new RegExp(`^(?:${re})$`, 'iu').test(body) || new RegExp(`^(?:${re})$`, 'iu').test(s.replace(soft, '').replace(new RegExp(`(?:\\s+${ZOOM_SOFT})+$`, 'iu'), '').trim());
+  let args = null;
+  if (whole(ZOOM_RESET)) args = { keys: 'cmd+0', tr: 'Normal boyut', en: 'Actual size' };
+  else if (whole(ZOOM_IN)) args = { keys: 'cmd+plus', times: times || (lots ? 3 : 1), tr: 'Yakınlaştırıldı', en: 'Zoomed in' };
+  else if (whole(ZOOM_OUT)) args = { keys: 'cmd+minus', times: times || (lots ? 3 : 1), tr: 'Uzaklaştırıldı', en: 'Zoomed out' };
+  if (!args) return null;
+  // the app in front brings its own zoom commands (a profile): its words are its own
+  const profile = profileFor(effectiveFront(front));
+  if (profile && [...profile.phrases.keys()].some(k => /zoom|yakin|uzak/.test(k))) return null;
+  if (args.times === 1) delete args.times;
+  args.times = args.times && Math.min(20, Math.max(1, args.times));
+  if (!args.times) delete args.times;
+  return { route: 'window_action', args };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -733,15 +822,29 @@ function windowRule(c, text) {
 
 const DEICTIC = /^(?:bu|şu|o|buna|şuna|ona|bunu|şunu|onu|burası|burasına|buraya|şuraya|orası|oraya|this|that|it|here|there|this one|that one)$/iu;
 
+// What reads like a job for the brain, not a text to type: "type reply to Anna and send it", "type an email to Bob",
+// "şunu yaz Anna'ya cevap yaz ve gönder". Only the loose forms ("type X", "şunu yaz X": no colon, no quotes) are
+// judged by this; quoted text and "yaz: …" / "type: …" are literal, whatever they say.
+const TASK_HEAD = /^(?:(?:a|an|the|my|me|to|out|up|back)\s+)*(?:reply|respond|answer|write|compose|draft|send|e-?mail|mail|message|text|dm|tell|ask|search|google|look up|find|fill|submit|post|comment|review|summari[sz]e|translate|rewrite|cevap|yanıt|mail|e-?posta|mesaj|not|yorum)(?![\p{L}])/iu;
+const TASK_TAIL = /(?:\s*(?:,|;|\band\b|\bthen\b|\bve\b|\bsonra\b)\s*)(?:send|submit|post|publish|share|press|hit|click|enter|e-?mail|reply|gönder\p{L}*|yolla\p{L}*|paylaş\p{L}*|yayınla\p{L}*|enter\p{L}*|bas\p{L}*|kaydet\p{L}*)(?:\s+(?:it|that|this|them|enter|return|send|onu|bunu|şunu|mesajı|maili))?\s*[.!]?$|^(?:send|submit|post|gönder\p{L}*)\b/iu;
+const looksLikeTask = loose => TASK_HEAD.test(loose) || TASK_TAIL.test(loose);
+
 /** "şunu yaz: merhaba", "'merhaba' yaz", "type hello world" → the text; null when the text isn't said plainly. */
 export function typedText(text) {
   const t = String(text).trim();
-  let m = t.match(/^(?:şunu\s+|şöyle\s+|bunu\s+)?(?:yaz|yazar mısın|yazsana|type|write)\s*[:：]\s*(.+)$/iu) // yaz: …
-    || t.match(/^(?:şunu|şöyle)\s+(?:yaz|yazar mısın|yazsana)\s+(.+)$/iu) // şunu yaz …
-    || t.match(/^["“'‘](.+?)["”'’]\s*(?:diye\s+)?(?:yaz|yazar mısın|yazsana)$/iu) // "…" yaz
-    || t.match(/^(?:type|write)\s+["“'‘](.+?)["”'’]$/iu)
-    || t.match(/^type\s+(?!(?:a|an|the|my|me|it)\b)(.+)$/iu);
+  let loose = false;
+  let m = t.match(/^(?:şunu\s+|şöyle\s+|bunu\s+)?(?:yaz|yazar mısın|yazsana|type|write)\s*[:：]\s*(.+)$/iu); // yaz: …
+  if (!m) {
+    m = t.match(/^["“'‘](.+?)["”'’]\s*(?:diye\s+)?(?:yaz|yazar mısın|yazsana)$/iu) // "…" yaz
+      || t.match(/^(?:type|write)\s+["“'‘](.+?)["”'’]$/iu);
+  }
+  if (!m) {
+    m = t.match(/^(?:şunu|şöyle)\s+(?:yaz|yazar mısın|yazsana)\s+(.+)$/iu) // şunu yaz …
+      || t.match(/^type\s+(?!(?:a|an|the|my|me|it)\b)(.+)$/iu);
+    loose = Boolean(m);
+  }
   const out = m?.[1]?.trim().replace(/^["“'‘]|["”'’]$/g, '');
+  if (loose && out && looksLikeTask(out)) return null;
   return out && out.length <= 400 ? out : null;
 }
 
@@ -805,8 +908,11 @@ export function pressTarget(text) {
   const t = (/^\S+(?:\s+m[ıi]s[ıi]n)?$/u.test(lead) ? said : lead)
     .replace(new RegExp(`^(?:şu|şuna|şuradaki|şuradakine)\\s+(?!${PRESS_KIND})(?=\\S+\\s+\\S)`, 'iu'), '')
     .replace(/\s+(?:bir|bi|hemen|lütfen|şimdi|da|de)(?=\s+(?:tıkla|bas|seç)\p{L}*(?:\s+m[ıi]s[ıi]n)?$)/iu, '');
-  const m = t.match(PRESS_TR) || t.match(PRESS_EN);
+  const tr = t.match(PRESS_TR);
+  const m = tr || t.match(PRESS_EN);
   if (!m) return null;
+  // "select all and copy", "click Save then close": two steps, not a control's name (the English verbs are no step starts)
+  if (!tr && /(?:,|;|\s(?:and|then)\s)/iu.test(m[1])) return null;
   let target = unpoint(m[1].trim()).replace(/['’](?:y?[ae]|n[ae]|y?[ıiuü])$/iu, '').replace(/^(?:şuradaki|oradaki|buradaki|ekrandaki|sayfadaki)\s+/iu, '')
     .replace(/\s+(?:düğme|buton|tuş|menü|sekme|link|bağlantı|seçene)\p{L}*$/iu, '').trim();
   target = target.replace(/^["“'‘]|["”'’]$/g, '');
@@ -894,7 +1000,7 @@ function cutSteps(text) {
 export function splitSteps(text) {
   const t = String(text).trim();
   // a text to type is never split ("şunu yaz: a, b ve c"); a sentence that is only that is one step
-  if (typedText(t) || memoryCommand(t) || claudeTalkRule(lower(t), t) || triggerCommand(t)?.action === 'add' || loopCommand(t)) return [t];
+  if (typedText(t) || memoryCommand(t) || claudeTalkRule(lower(t), t) || triggerCommand(t)?.action === 'add' || loopCommand(t) || showOnlyRule(t)) return [t]; // ("bana göster, sen yapma" is one sentence)
   const typed = t.match(/^(.*?\S)(?:\s*,\s*|\s+)(?:(?:ve\s+)?(?:sonra|ardından|daha sonra|then|and then)\s+)?((?:şunu\s+|şöyle\s+)?(?:yaz|type|write)\s*[:：].*)$/iu);
   const before = typed?.[1].replace(/(?:\s*(?:,|;|\bve\b|\band\b|\bsonra\b|\bthen\b))+\s*$/iu, '').trim();
   const useTyped = typed && before && !/^(?:şunu|şöyle|bunu)$/iu.test(before) && wholeStep(before.split(/\s*(?:,|;)\s*/).at(-1));
@@ -977,6 +1083,9 @@ export function quickStep(text, ctx = {}) {
   // silent mode: before the "don't …" check ("konuşma, yaz" is the command itself)
   const silent = silentRule(c);
   if (silent) return { ...silent, certain: true };
+  // show-only mode ("sadece göster", "bana göster, sen yapma" / "tamam artık sen yap"): before the "don't …" check too
+  const showOnly = showOnlyRule(c);
+  if (showOnly) return { ...showOnly, certain: true };
   // the pilot's picture balance ("her zaman ekrana bak", "gerekince bak", "resimsiz çalış"): before the "don't …" check
   const sight = sightRule(c);
   if (sight) return { ...sight, certain: true };
@@ -1007,7 +1116,8 @@ export function quickStep(text, ctx = {}) {
   // "Enes Kirazoğlu yaz arat", "lofi müzik aratsana": a search ("aratmak" is always searching; "ara" alone can be
   // calling someone, so Jev or the plainer rules decide that)
   if (/(?<![\p{L}])(?:arat|aratsana|aratır mısın|aratalım|aratıver|aratıp)(?:\s+(?:bakalım|bakayım|onu|şunu|bunu|bir|bi|lütfen|hadi|ya))*$/u.test(c) && c.split(' ').length >= 2 && c.split(' ').length <= 12 && !has(c, 'mesaj\\p{L}*|mail\\p{L}*|dosya\\p{L}*|klasör\\p{L}*|not\\p{L}*')) return { route: 'web_search', args: {}, certain: true };
-  const rule = volumeRule(c) || brightnessRule(c) || claudeRule(c, text) || spaceRule(c) || windowRule(c, text) || typeRule(c, text)
+  const front = ctx.front !== undefined ? ctx.front : knownFront();
+  const rule = volumeRule(c) || brightnessRule(c) || claudeRule(c, text) || spaceRule(c) || zoomRule(c, front) || windowRule(c, text, front) || typeRule(c, text)
     || keyRule(c) || scrollRule(c) || quitRule(c, text) || openRule(c, text, ctx) || browserOpenRule(c, text, ctx) || pressRule(c, text);
   return rule ? { ...rule, certain: true } : null;
 }
@@ -1018,11 +1128,15 @@ export const CHAINABLE = new Set(['volume', 'mute', 'music', 'brightness', 'app_
   'scroll', 'claude_send', 'claude_start', 'claude_list', 'memory', 'apps_list', 'direction', 'arrow_mode', 'repeat', 'more', 'cursor', 'silent', 'watch', 'sight',
   'trigger_list', 'trigger_remove', 'preset', 'profile']);
 
+// show-only mode: a mode, never a chain's or a trigger's step
+CHAINABLE.add('show_only');
+NOT_TRIGGERABLE.add('show_only');
+
 /** Routes "bir daha" may do again (plain and harmless twice: no sending, typing, pressing a named button, opening). */
 export const REPEATABLE = new Set(['volume', 'brightness', 'scroll', 'direction', 'window_action', 'space_switch', 'music']);
 
 // Keys a loop may press again and again: moving, not closing, deleting, pasting or saving
-const LOOP_KEYS = /^(?:up|down|left|right|tab|shift\+tab|space|return|escape|ctrl\+tab|ctrl\+shift\+tab|cmd\+\[|cmd\+\]|page_?up|page_?down|cmd\+up|cmd\+down)$/;
+const LOOP_KEYS = /^(?:up|down|left|right|tab|shift\+tab|space|return|escape|ctrl\+tab|ctrl\+shift\+tab|cmd\+\[|cmd\+\]|page_?up|page_?down|cmd\+up|cmd\+down|cmd\+plus|cmd\+minus)$/;
 /** May "dur diyene kadar …" repeat this step? The REPEATABLE routes; of the window actions only moving keys. */
 export function loopable(route, args = {}) {
   // an app profile's command only when it says so ("bir kare ileri", not "kes")

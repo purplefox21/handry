@@ -150,6 +150,8 @@ try {
   await check(`Kesin kurallar: ${DECISIONS.length} cümle, doğru rota ve ayrıntı; sohbet, soru, sonra yapılacak ve gönderme yakalanmıyor`, async () => {
     const wrong = [];
     const times = [];
+    // (a browser in front: "yeni sekme aç" and "sayfayı yenile" are ⌘T and ⌘R only where they mean that: core/appkeys.js)
+    (await import('../core/profiles.js')).noteFront({ app: 'Safari', bundleId: 'com.apple.Safari', pid: 1, window: 'Start' });
     for (const [text, route, test] of DECISIONS) {
       const t = performance.now();
       const d = router.sureDecision(text);

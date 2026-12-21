@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { randomInt } from 'node:crypto';
+import { randomInt, createHash } from 'node:crypto';
 import * as browser from '../hands/browser.js';
 import * as human from '../hands/human.js';
 import * as desktop from '../hands/desktop.js';
@@ -20,11 +20,14 @@ import { sendIMessage, sendIMessageFile } from '../guard/notify.js';
 import * as jev from './jev.js';
 import { config, homeDir, loadState } from './config.js';
 import { isStopped } from '../guard/stop.js';
+import * as brake from './brake.js';
 import { logAction } from '../guard/log.js';
 import { guardPage } from '../guard/page-guard.js';
 import { waitForUser, confirmAction, dialogOpen as confirmOpen } from '../guard/confirm.js';
 import { markCandidates, dropCandidates } from './candidates.js';
 import { noAskScope, noAskNote } from '../guard/no-ask.js';
+import { showOnlyBlock } from '../guard/show-only.js';
+import * as userYield from './yield.js';
 import { alertUser, resolveAlert, siteName } from '../guard/notify.js';
 import { notesBlock, addNote, removeNote, notesFor, siteOf } from './sites.js';
 import * as vault from '../guard/vault.js';
@@ -1693,6 +1696,31 @@ function withLimit(promise, ms, name) {
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
+// (S20-C) What the brake writes into the action log: the tool and the counts, never the words.
+brake.setLogger(ev => {
+  try {
+    const what = { instruct: 'instruction', refuse: ev.halted ? 'refused (halted)' : 'refused', stop: 'job stopped', soft: 'scroll reminder', wait: 'wait instruction', pilot: 'pilot call note' }[ev.kind] || ev.kind;
+    logAction({ tool: ev.tool, args: {}, ok: ev.kind === 'soft' || ev.kind === 'pilot' || ev.kind === 'instruct', summary: `brake: ${what} · ${ev.n ?? ''}${ev.wait ? ' (wait)' : ''}${ev.reason === 'wait' ? ' (wait)' : ''}`.trim(), ms: 0 });
+  } catch {}
+});
+
+/** A read tool's result as one short fingerprint (the brake: did the read show something new?). */
+function fingerprintOf(result) {
+  const h = createHash('md5');
+  for (const c of result?.content || []) h.update(c.type === 'text' ? String(c.text) : `${c.type}:${String(c.data || '').length}:${String(c.data || '').slice(0, 2000)}`);
+  return h.digest('hex');
+}
+
+/** Adds the brake's instruction to the end of a result's last text block. */
+function withNote(result, note) {
+  if (!note) return result;
+  const content = [...result.content];
+  const i = content.findLastIndex(c => c.type === 'text');
+  if (i < 0) content.push({ type: 'text', text: note });
+  else content[i] = { ...content[i], text: `${content[i].text}\n\n${note}` };
+  return { ...result, content };
+}
+
 export async function callTool(name, args = {}) {
   const tool = byName.get(name);
   if (!tool) return { content: [{ type: 'text', text: T(`Bilinmeyen araç: ${name}`, `Unknown tool: ${name}`) }], isError: true };
@@ -1700,18 +1728,34 @@ export async function callTool(name, args = {}) {
     logAction({ tool: name, args, ok: false, summary: T('acil durdurma', 'emergency stop'), ms: 0 });
     return { content: [{ type: 'text', text: T('⛔ Kullanıcı acil durdurma yaptı. Hiçbir işlem yapma; kullanıcıya bildir ve yeni talimat bekle.', '⛔ The user pressed the emergency stop. Do nothing more; tell the user and wait for new instructions.') }], isError: true };
   }
+  { const refused = showOnlyBlock(name, args); if (refused) return refused; } // "sadece göster" modu: sadece bakar ve çizer (guard/show-only.js)
+  // (S20-E) the user touched the mouse or keyboard since a model was last told: an input tool waits until they are still, then goes ahead with a note, or does nothing
+  let userNote = null;
+  try { userNote = (await userYield.beforeTool(name, { stopped: isStopped }))?.note || null; } catch (err) {
+    logAction({ tool: name, args, ok: false, summary: `${err.code}: ${err.message}`, ms: 0 });
+    return { content: [{ type: 'text', text: err.message }], isError: true };
+  }
+  // (S20-C) the brake: only in a model's MCP process, and not for the tools such a tool runs itself (handry_do's fast path)
+  const braked = brake.inside.getStore() ? null : brake.brakeNow();
+  const gate = braked?.before(name, args);
+  if (gate) return { content: [{ type: 'text', text: gate.refuse }], isError: true };
   const started = Date.now();
   setActivity('tool', { tool: name, app: appOfTool(name, args) });
   try {
     const limit = TIME_LIMIT[name];
     const skipped = []; // questions the "sormadan yap" mode skipped during this call (guard/no-ask.js): the log says so
-    const { meta, ...result } = await noAskScope(skipped, () => (limit ? withLimit(tool.run(args), limit, name) : tool.run(args)));
+    const go = () => (limit ? withLimit(tool.run(args), limit, name) : tool.run(args));
+    const goOnce = userYield.INPUT_TOOLS.has(name) ? () => userYield.inside(go) : go; // a tool run inside this one does not wait again
+    const { meta, ...result } = await noAskScope(skipped, () => (braked ? brake.inside.run(true, goOnce) : goOnce()));
     const summary = [noAskNote(skipped), meta?.logSummary ?? result.content.filter(c => c.type === 'text').map(c => c.text).join(' | ')].filter(Boolean).join(' · ');
     logAction({ tool: name, args, ok: true, summary, ms: Date.now() - started, elementRole: meta?.element?.role, screenshot: meta?.approval?.screenshot });
-    return result;
+    if (!braked) return withNote(result, userNote);
+    const verdict = braked.after(name, args, { ok: true, changed: meta?.changed, element: meta?.element?.name, ms: Date.now() - started, fingerprint: brake.classify(name, args) === 'read' ? fingerprintOf(result) : undefined });
+    return withNote(withNote(result, userNote), verdict?.note);
   } catch (err) {
     const message = browser.formatError(err);
     logAction({ tool: name, args, ok: false, summary: `${err.code || 'HATA'}: ${message}`, ms: Date.now() - started });
-    return { content: [{ type: 'text', text: message }], isError: true };
+    const verdict = braked?.after(name, args, { ok: false, code: err.code, ms: Date.now() - started });
+    return { content: [{ type: 'text', text: [message, userNote, verdict?.note].filter(Boolean).join('\n\n') }], isError: true };
   }
 }

@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { ROOT, config, homeDir } from '../core/config.js';
 import { jevOff } from '../core/jev.js';
 import { jevRequest } from '../core/jev-key.js';
+import { updateRequest, startUpdateChecks } from '../core/update.js';
 import { findBinary } from '../brain/common.js';
 import { runCommand } from '../core/runner.js';
 import { listChats, peekChat, newChat, switchChat, deleteChat, IDLE_MS } from '../core/chats.js';
@@ -25,7 +26,7 @@ import { ttsStatus, speak, stopSpeaking } from '../voice/tts.js';
 import { listRecipes, loadRecipe, saveFromRun, deleteRecipe } from '../core/recipes.js';
 import { APP_NAME } from '../core/brand.js';
 import { startPhoneCommands } from '../core/phone.js';
-import { screenshot, pointer as pointerNow, rememberShot } from '../hands/desktop.js';
+import { screenshot, pointer as pointerNow, rememberShot, restoreAccessSwitches } from '../hands/desktop.js';
 import * as marks from '../hands/marks.js';
 import { T, lang, languageSetting, macLanguage, setLanguage } from '../core/i18n.js';
 import { createTalk } from '../core/talk.js';
@@ -55,6 +56,7 @@ import { createLookPool, serveEyeQueue } from '../core/eye.js';
 import * as overlay from '../hands/overlay.js';
 import { alertUser } from '../guard/notify.js';
 import { createInstant } from '../core/instant.js';
+import { markTurn, watchSignals } from '../core/brake.js';
 
 const PORT = Number(process.env.PORT) || config().server.port || 4263;
 process.env.JEVIS_UI_PORT = String(PORT); // browser hands skip this app's own tab
@@ -226,7 +228,8 @@ function startJob({ text, command, note, source, fast = true, decision, model, e
       return { type: 'error', message: entry.error, stopped: controller.signal.aborted };
     })
     .finally(() => { activeRun = null; sense.release('job'); remember(entry); });
-  return { done, abort: () => { requestStop('konuşma'); controller.abort(); } };
+  // halt (S20-C, the brake): ends the job without the emergency stop's flag, so nothing else is blocked afterwards
+  return { done, abort: () => { requestStop('konuşma'); controller.abort(); }, halt: () => controller.abort() };
 }
 
 // What Handry said last in the current chat, so the fast path's judgment knows an answer from a new command.
@@ -438,6 +441,8 @@ talk = createTalk({
   recall: () => memory.recentExchanges({ n: 16, days: 7 }),
   // the routing record, numbers only (~/.jevis/talk/<day>.jsonl, core/usage.js › recordTalkRoute)
   talkLog: true,
+  // (S20-C) a new pilot turn: the brake in the pilot's MCP process counts again from nothing
+  brakeTurn: markTurn,
   log: m => console.log(m)
 });
 
@@ -449,7 +454,8 @@ memory.onChange(() => { try { talker.refresh(); } catch {} });
 // the server stops: the pilot's process goes with it (its session stays on disk for --resume)
 // (once: after stopping it the signal is sent again, so the server ends the way it always did)
 // (the watchers too: their eye processes go, the state file is removed; desktop_look's eye pool and its service file)
-const quitWatchers = () => { try { watchers.stopAll('quit'); watchQueue.stop(); } catch {} try { eyeQueue.stop(); } catch {} };
+// (the accessibility switches Handry turned on in other apps (Electron, Chromium) are turned back off: the helper's axrestore)
+const quitWatchers = () => { try { watchers.stopAll('quit'); watchQueue.stop(); } catch {} try { eyeQueue.stop(); } catch {} try { restoreAccessSwitches(); } catch {} };
 for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => { try { pilot.stop(); } catch {} quitWatchers(); process.kill(process.pid, sig); });
 process.once('exit', () => { try { pilot.stop(); } catch {} quitWatchers(); });
 
@@ -679,6 +685,10 @@ const ROUTES = {
   'POST /api/jev/key': async (req, res) => { const r = await jevRequest('key', JSON.parse((await readBody(req)).toString() || '{}')); sendJson(res, r.status, r.body); },
   'POST /api/jev/key/remove': async (req, res) => { const r = await jevRequest('removeKey'); sendJson(res, r.status, r.body); },
   'POST /api/jev/test': async (req, res) => { const r = await jevRequest('test'); sendJson(res, r.status, r.body); },
+  'GET /api/update': async (req, res) => { const r = await updateRequest('status'); sendJson(res, r.status, r.body); },
+  'POST /api/update/check': async (req, res) => { const r = await updateRequest('check'); sendJson(res, r.status, r.body); },
+  'POST /api/update/later': async (req, res) => { const r = await updateRequest('later', JSON.parse((await readBody(req)).toString() || '{}')); sendJson(res, r.status, r.body); },
+  'POST /api/update/settings': async (req, res) => { const r = await updateRequest('settings', JSON.parse((await readBody(req)).toString() || '{}')); sendJson(res, r.status, r.body); },
   'POST /api/voice/key/remove': async (req, res) => { const r = await voiceRequest('removeKey'); sendJson(res, r.status, r.body); },
   'POST /api/voice/try': async (req, res) => {
     speaker.hush();
@@ -836,10 +846,14 @@ server.listen(PORT, HOST, () => {
   clearTriggers(); // spoken triggers ("her 'sonraki' dediğimde …") last until removed or until Handry starts again
   console.log(T(`🤖 ${APP_NAME} hazır: http://localhost:${PORT}`, `🤖 ${APP_NAME} is ready: http://localhost:${PORT}`));
   startScheduler({ run: runScheduled });
+  startUpdateChecks({ busy: () => Boolean(activeRun) }); // once a day, signed, only the downloaded app (core/update.js); never during a job
   if (config().phone?.commands !== false) startPhoneCommands({ run: runPhone, shoot: () => screenshot({ fullScreen: true }), log: m => console.log(m) });
   // what Handry knows about this Mac (apps, folders, projects…): built in the background, refreshed every few hours
   if (indexEnabled() && !getIndex()) buildIndex({ reason: 'start' }).then(ix => ix && console.log(T(`Bilgisayarın dizini hazır (${ix.apps.length} uygulama, ${ix.projects.length} proje, ${ix.ms} ms).`, `This Mac's index is ready (${ix.apps.length} apps, ${ix.projects.length} projects, ${ix.ms} ms).`)), () => {});
   setInterval(() => getIndex(), 30 * 60 * 1000).unref();
+  // (S20-C) the brake (core/brake.js): a model's MCP process says a job is stuck → the pilot's turn is interrupted, the
+  // worker's job halted (a run of the window, a timer or the phone is aborted the same way); one short line to the user
+  watchSignals({ onSignal: sig => { talk.brake(sig, { abortActive: () => { if (!activeRun) return false; activeRun.controller.abort(); return true; } }); } });
 });
 
 export { server, PORT, SESSION_TOKEN };

@@ -3,6 +3,7 @@
 // Handry komut satırı. Bütün komutlar callTool'dan geçer: acil durdurma,
 // eylem kaydı ve sayfa bekçisi burada da geçerli.
 import { callTool } from './core/tools.js';
+import { direct } from './guard/direct.js';
 import { APP_NAME, COPYRIGHT } from './core/brand.js';
 import { T } from './core/i18n.js';
 import * as browser from './hands/browser.js';
@@ -76,6 +77,7 @@ Uygulama ve kurulum
   connect [list | <id> | remove <id>] Handry'yi MCP olarak bağla: claude-code, claude-app, codex, gemini, cursor
   voice [show | engine mac|gemini | voice <ad> | model <ad> | key [remove]]  Konuşma sesi: Mac ya da Gemini (anahtar stdin'den)
   jev [show | key [remove] | test]  Jev (TypeSafe) anahtarı: göster, kaydet (stdin'den ya da gizli), kaldır, dene
+  update [check | on | off]           Güncelleme haberi: durum, şimdi denetle, günlük denetimi aç/kapat
   app build | app install | app open  Menü çubuğu uygulaması (⌥Space, ⌥⇧Space bas-konuş, ⌥Esc durdur)
   app package                         İndirilecek uygulama: Applications'a sürüklenen DMG
   autostart on | off | status         Bilgisayar açılınca ${APP_NAME} başlasın
@@ -151,6 +153,7 @@ App and setup
   connect [list | <id> | remove <id>] Connect Handry as MCP: claude-code, claude-app, codex, gemini, cursor
   voice [show | engine mac|gemini | voice <name> | model <name> | key [remove]]  Speaking voice: Mac or Gemini (key from stdin)
   jev [show | key [remove] | test]  Jev (TypeSafe) key: show, save (from stdin or typed hidden), remove, test
+  update [check | on | off]           Update notice: status, check now, daily check on/off
   app build | app install | app open  Menu bar app (⌥Space, ⌥⇧Space push-to-talk, ⌥Esc stop)
   app package                         The downloadable app: a DMG to drag to Applications
   autostart on | off | status         Start ${APP_NAME} when the Mac starts
@@ -442,6 +445,17 @@ async function run() {
   }
   if (cmd === 'voice') return voiceCli();
   if (cmd === 'jev') return jevCli();
+  if (cmd === 'update') {
+    const u = await import('./core/update.js');
+    const sub = args[0] || 'show';
+    if (sub === 'on' || sub === 'off') u.saveUpdateSettings({ check: sub === 'on' });
+    if (sub === 'check') { const r = await u.checkNow({ manual: true }); return u.resultText(r); }
+    const st = u.updateState();
+    return [T(`Sürüm: ${st.current}`, `Version: ${st.current}`),
+      T(`Günlük denetim: ${st.enabled ? 'açık' : 'kapalı'}${st.auto ? '' : ' (bu kopya kendiliğinden bakmaz; "update check" ile elle)'}`, `Daily check: ${st.enabled ? 'on' : 'off'}${st.auto ? '' : ' (this copy does not look by itself; use "update check")'}`),
+      st.hasKey ? '' : T('Sürüm anahtarı henüz konmadı; güncelleme haberi kapalı.', 'The release key is not built in yet; the update notice is off.'),
+      st.available ? T(`${st.available.version} hazır: ${st.available.note} → ${st.pageUrl}`, `${st.available.version} is ready: ${st.available.note} → ${st.pageUrl}`) : T('Bekleyen güncelleme yok.', 'No update waiting.')].filter(Boolean).join('\n');
+  }
   if (cmd === 'connect') {
     const { listConnections, connect, disconnect, snippet, CLIENT_IDS } = await import('./core/connect.js');
     const line = r => `${r.status === 'connected' ? '✅' : r.status === 'not_installed' ? '➖' : r.status === 'other_path' ? '⚠️ ' : '○ '} ${r.label.padEnd(18)} ${r.statusText}  (${r.id})${r.error ? `\n     ${r.error}` : ''}`;
@@ -527,7 +541,8 @@ async function run() {
   if (TOOL_COMMANDS[cmd]) {
     clearStop(); // a command typed by the user means "go on"
     const [name, toolArgs] = TOOL_COMMANDS[cmd]();
-    return printResult(await callTool(name, toolArgs));
+    // a key or text typed at the terminal is the user's own (guard/direct.js)
+    return printResult(await direct(() => callTool(name, toolArgs)));
   }
   return help();
 }

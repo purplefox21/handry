@@ -600,6 +600,20 @@ async function voiceFinished({ text, file, wake }) {
 // Called by Handry.app
 // ---------------------------------------------------------------------------
 
+// The update notice (core/update.js): one quiet line while the bar is idle; it opens the download page, never installs.
+const updateLine = $('updateLine');
+async function refreshUpdate() {
+  const u = await updateApi.state();
+  updateLine.hidden = !u?.available;
+  if (!u?.available) return;
+  $('updateText').textContent = updateApi.text(u);
+  $('updateOpen').href = u.pageUrl;
+  updateLine.dataset.version = u.available.version;
+}
+$('updateLater').addEventListener('click', async () => { await updateApi.later(updateLine.dataset.version); refreshUpdate(); });
+refreshUpdate();
+setInterval(refreshUpdate, 10 * 60 * 1000);
+
 window.jevisBar = {
   // Handry.app: the user just drew (or talks after drawing): the next question goes with the drawing.
   pen(on) { setPen(on); },
@@ -627,6 +641,7 @@ window.jevisBar = {
     // the talker's program starts now, so the first word doesn't wait for it
     refreshTalk().then(() => { if (talk.enabled) api('/api/talk/warm', { method: 'POST', body: JSON.stringify({ voice: mode === 'voice' || talk.voiceMode }) }).catch(() => {}); });
     showModel();
+    refreshUpdate();
     sendTalkDefaults();
     input.focus();
     if (mode === 'type') input.select();

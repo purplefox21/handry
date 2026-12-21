@@ -41,6 +41,7 @@ import { T } from './i18n.js';
 import { APP_NAME } from './brand.js';
 import { createEye as createSharedEye, eyeArgs, lookContent, DEFAULT_MODEL } from './eye.js';
 import { parseActs } from './act.js';
+import { watcherActs } from '../guard/show-only.js';
 import * as hands from '../hands/desktop.js';
 
 const clip = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
@@ -397,6 +398,7 @@ export function createWatchers(deps = {}) {
 
   async function act(w, a) {
     if (!callTool) return T('eylem yok', 'no actions here');
+    if (watcherActs(a.op)) return T('sadece göster modu açık, yapılmadı', 'show-only mode is on, not done');
     if (dialogOpen()) return T('onay penceresi açık, yapılmadı', 'a confirmation dialog is open, not done');
     if (busy()) return T('başka bir iş ekranı kullanıyor, yapılmadı', 'another job is using the screen, not done');
     const calls = a.op === 'click' ? [['desktop_click', { target: a.target, app: w.app }]] : Array.from({ length: a.times }, () => ['desktop_key', { keys: a.keys, app: w.app }]);
@@ -420,7 +422,8 @@ export function createWatchers(deps = {}) {
     for (const a of p.actions) {
       if (w.ended) break;
       try {
-        if (a.op === 'photo') { const f = await photo(w, frame); if (f) { did.push(T('fotoğraf', 'photo')); w.lastPhoto = f; } }
+        if (a.op === 'photo' && watcherActs('photo')) did.push(T('fotoğraf ✗ sadece göster modu', 'photo ✗ show-only mode'));
+        else if (a.op === 'photo') { const f = await photo(w, frame); if (f) { did.push(T('fotoğraf', 'photo')); w.lastPhoto = f; } }
         else if (a.op === 'label') {
           const l = w.labels.find(x => x.id === a.id);
           let done = overlay?.updateLabel?.(a.id, { text: a.text }) || null;

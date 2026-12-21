@@ -32,9 +32,39 @@ function who() {
 
 const SECRET_ARGS = new Set(['password', 'secret_value']);
 
+// Things that look like keys, wherever they are in a logged text: API keys of the common services, bearer tokens, JWTs,
+// private key blocks. Each is replaced by *** (the rest of the text stays). Handry's own secrets (the Keychain) never get here.
+const KEY_PATTERNS = [
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/g,
+  /\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi,
+  /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}/g, // JWT
+  /\bsk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}/g, // OpenAI, Anthropic, Stripe-style
+  /\b[sr]k_(?:live|test)_[A-Za-z0-9]{12,}/g,
+  /\bAIza[0-9A-Za-z_-]{30,}/g, // Google
+  /\bgh[pousr]_[A-Za-z0-9]{30,}/g, // GitHub
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
+  /\bxox[abposr]-[A-Za-z0-9-]{10,}/g, // Slack
+  /\bxapp-[A-Za-z0-9-]{10,}/g,
+  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g // AWS
+];
+
+/** The text with everything that looks like a key replaced by *** (guard/log.js masks logged arguments and summaries). */
+export function maskSecrets(text) {
+  let out = String(text);
+  for (const re of KEY_PATTERNS) out = out.replace(re, '***');
+  return out;
+}
+
+const maskDeep = (v, depth = 0) => {
+  if (typeof v === 'string') return maskSecrets(v);
+  if (depth > 6 || v === null || typeof v !== 'object') return v;
+  if (Array.isArray(v)) return v.map(x => maskDeep(x, depth + 1));
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, maskDeep(x, depth + 1)]));
+};
+
 function redact(args, result) {
   const out = {};
-  for (const [k, v] of Object.entries(args || {})) out[k] = SECRET_ARGS.has(k) ? '***' : v;
+  for (const [k, v] of Object.entries(args || {})) out[k] = SECRET_ARGS.has(k) ? '***' : maskDeep(v);
   // Text typed into a password field is masked even if the brain typed it itself.
   if (out.text !== undefined && /password/.test(result?.elementRole || '')) out.text = '***';
   return out;
@@ -49,7 +79,7 @@ export function logAction({ tool, args, ok, summary, ms, elementRole, screenshot
     args: redact(args, { elementRole }),
     ok,
     ms,
-    summary: String(summary || '').slice(0, 500),
+    summary: maskSecrets(String(summary || '')).slice(0, 500),
     ...(screenshot ? { screenshot } : {})
   };
   const file = path.join(homeDir('logs'), `${entry.ts.slice(0, 10)}.jsonl`);

@@ -67,7 +67,7 @@ await check('Hızlı yolda hiçbir yanlış iş yok: beyne gitmesi gerekenlerin 
 // 2026-11-14: the sure rules (core/quick.js) work without Jev too; Jev's newer routes read loosely here.
 const NEW_ROUTES = [
   ['sesi sonuna kadar kıs', 'volume'], ['Sissifulle!', 'volume'], ["Claude session'ını aç", 'claude_open'], ['iCloud sizin aç', 'claude_open'],
-  ['indirilenler klasörünü aç', 'open_item'], ['Bluetooth ayarlarını aç', 'settings_open'], ['sağdaki masaüstüne geç', 'space_switch'], ['yeni sekme aç', 'window_action'],
+  ['indirilenler klasörünü aç', 'open_item'], ['Bluetooth ayarlarını aç', 'settings_open'], ['sağdaki masaüstüne geç', 'space_switch'], ["Chrome'da yeni sekme aç", 'window_action'],
   ['şunu yaz: merhaba', 'type_text'], ["Kaydet'e bas", 'press_named'], ['parlaklığı biraz azalt', 'brightness'],
   ['ekranın ışığını biraz kıs', 'brightness'], ['bir sonraki çalışma alanına kay', 'space_switch'], ['Export düğmesine bir tıklar mısın', 'press_named'],
   ['Ali\'ye mesaj at', 'needs_brain'], ['Claude\'a selam yaz', 'needs_brain'], ['Marketing klasörünü sil', 'needs_brain']

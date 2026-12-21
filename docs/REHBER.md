@@ -12,6 +12,16 @@ Handry, Mac'ini senin yerine kullanan bir asistan. Yazarsın ya da söylersin; u
 
 Bu kadar. Xcode, Homebrew ya da terminal gerekmez.
 
+**Ya da tek satırla.** Terminali seviyorsan bu, sürüklemeden ve "Yine de Aç" adımı olmadan aynısını yapar:
+
+```
+curl -fsSL https://handry.purpfox.studio/install.sh | sh
+```
+
+En yeni Handry'yi HTTPS ile indirir, boyutunu ve sağlamasını denetler, görüntüyü salt okunur bağlayıp içindeki uygulamayı kontrol eder (Handry mi, imzası bozulmamış mı, Handry'nin yapımcısı tarafından mı imzalanmış), Uygulamalar klasörüne kopyalar (yazamıyorsan `~/Applications`; `sudo` yok) ve eski kopyayı ancak her şey geçtikten sonra değiştirir. O uygulamanın macOS karantina işaretini kaldırır (ve söyler), sonra açar. Açık bir Handry'yi asla kapatmaz: kapatıp satırı yeniden çalıştırmanı ister. İstersen önce [betiği oku](https://handry.purpfox.studio/install.sh). Bir şey ters giderse eski Handry olduğu gibi kalır. (Mac'in dili Türkçeyse betik önemli satırları Türkçe de yazar.)
+
+**Güncellemeler.** Handry günde bir kez yeni sürüm çıkmış mı diye bakar; çıktıysa çubukta ve ana pencerede sessiz bir satır gösterir: yenilik tek cümleyle, **İndirme sayfası** düğmesi ve **Sonra** (bir hafta görünmez). Kendiliğinden hiçbir şey indirilmez ya da kurulmaz: yeni sürümü yukarıdaki tek satırla ya da eskisi gibi sürükleyerek kurarsın. Denetim handry.purpfox.studio'dan iki küçük dosya çeker (en yeni sürüm numarası ve imzası); sürüm, kimlik ya da çerez göndermez, cevap Handry'nin içine gömülü bir anahtarla doğrulanır, yani sahte cevap yok sayılır. Günlük bakışı **Ayarlar › Güncelleme**'den kapatabilirsin; **Menü › Güncellemeleri Denetle…** hemen bakar. Kaynaktan çalışan kopya sadece sen isteyince bakar.
+
 Claude uygulamasında ya da Claude Code'da da kullanmak istersen: [Claude ile kullanma](#claude-ile-kullanma-mcp).
 
 > macOS "geliştirici doğrulanamadı" derse: Sistem Ayarları › Gizlilik ve Güvenlik › en altta **Yine de Aç**. Bu uyarı sadece Apple onayı olmayan deneme sürümlerinde çıkar.
@@ -127,8 +137,9 @@ Bunlar Claude olmadan, anında çalışır (Jev olmasa da).
 | Klasör, dosya, proje | `indirilenler klasörünü aç`, `jev projesini aç`, `Marketing klasörünü VS Code ile aç` |
 | Ayarlar | `Bluetooth ayarlarını aç`, `Wi-Fi ayarlarına git`, `ses ayarlarını aç` |
 | Claude Code | `Claude oturumu aç` (VS Code'da yeni, boş bir Claude sekmesi; projeyi de söyleyebilirsin), `Claude ne durumda`, `jev'deki Claude'a şunu yaz: testleri çalıştır`, `Claude'a de ki devam et`, `perfume projesinde Claude'a şunu yaptır: giriş ekranı açılmıyor, düzelt` |
-| Klavye yerine | `kopyala`, `yapıştır`, `kes`, `geri al`, `yinele`, `hepsini seç`, `kaydet`, `enter'a bas`, `escape`, `tab'a bas`, `3 kere aşağı ok`, `sil`, `son kelimeyi sil` (öndeki uygulamada) |
-| Kaydırma | `aşağı kaydır`, `biraz yukarı kaydır`, `çok aşağı kaydır`, `en alta in`, `en üste çık`, `sol taraftaki listeyi aşağı kaydır`, `sağdaki paneli yukarı kaydır` |
+| Klavye yerine | `kopyala`, `yapıştır`, `kes`, `geri al`, `iki kere geri al`, `yinele`, `hepsini seç`, `kaydet`, `spotlight'ı aç`, `enter'a bas`, `boşluk bas`, `escape`, `tab'a bas`, `3 kere aşağı ok`, `sil`, `son kelimeyi sil` (öndeki uygulamada) |
+| Kaydırma | `aşağı kaydır`, `biraz yukarı kaydır`, `çok aşağı kaydır`, `en alta in`, `en üste çık`, `sol taraftaki listeyi aşağı kaydır`, `sağdaki paneli yukarı kaydır`, `bir sayfa aşağı`, `sayfa yukarı`, `yarım sayfa aşağı`. Bir sayfa, öndeki pencerenin yüksekliğinin yaklaşık %85'idir (pencere bilinmiyorsa 800 piksel). Kaydırma hiçbir şeyi oynatmadıysa çubuk "Kaydırıldı ama bir şey oynamadı (sonuna gelmiş olabilir)" der (sesli söylemez). |
+| Yakınlaştırma | `yakınlaştır`, `uzaklaştır`, `biraz yakınlaş`, `çok uzaklaştır`, `iki kere yakınlaştır`, `normal boyut`, `yazıyı büyüt` (⌘= ⌘- ⌘0; `bir daha`, `biraz daha` ve `dur diyene kadar yakınlaştır` çalışır; DaVinci Resolve gibi kendi yakınlaştırma komutu olan bir uygulama öndeyse onun komutu çalışır). `imleci büyüt` imleçtir, `pencereyi büyüt` pencereyi büyütür; `ekranı büyüt` gibi belirsiz cümleler Claude'a gider |
 | Hazır mod | `eller serbest moda geç`, `günlük moda geç`, `sessiz çalışma moduna geç`, `oyun moduna geç` |
 | Yönler ve oyun | `sağ`, `sola kaydır`, `sağ sağ aşağı`, `iki kere sağa sonra yukarı`, `sağ ok`. Öndeki uygulama oyun, slayt, fotoğraf ya da video programıysa (ya da sayfanın başlığında 2048, oyun, slayt gibi bir kelime varsa) ok tuşuna basılır, değilse sayfa kaydırılır. `oyun modu aç` her yönü her uygulamada ok tuşu yapar (`oyun modunu kapat`). Ses modunda bir yön dedikten sonra 30 saniye boyunca "Handry" demeden `sağ`, `aşağı`, `bir daha` yeter; cevap sesli söylenmez. |
 | Tekrar | `bir daha`, `tekrar`, `iki kere daha`: az önceki basit komut (ses, parlaklık, kaydırma, yön, tuş, masaüstü, şarkı) yeniden. Göndermek, yazmak, düğmeye basmak tekrarlanmaz. |
@@ -138,15 +149,16 @@ Bunlar Claude olmadan, anında çalışır (Jev olmasa da).
 | Biraz daha | `biraz daha`, `daha`, `10 daha artır`, `daha da kıs`, `çok daha`: az önceki ses ya da parlaklık değişikliğinin devamı; kaydırmadan sonra `daha` ya da `3 daha` yeniden kaydırır. `sesi fulle` gibi belli bir seviyeden sonra yön belli olmadığı için bir şey yapmaz, sorar. |
 | Ekranı izleme | `ekranı izle`, `izlemeyi kapat`, `dakikada 60 bak`, `saniyede bir bak`, `izleme hızı oto` |
 | Sessiz mod | `sessiz mod aç`, `yazarak cevap ver`, `sessiz modu kapat`, `sesli cevap ver` |
+| Sadece göster | `sadece göster`, `bana göster, sen yapma`, `sadece göster modunu kapat`, `tamam artık sen yap` |
 | Handry imleci | `imleci büyüt`, `imleci daha da büyüt`, `imleci küçült`, `imleci normal yap` |
 | Hafıza | `bunu unutma: toplantılar salı günü`, `ne hatırlıyorsun`, `şunu unut: toplantı` (bkz. Hafıza) |
 | Açık olanlar | `hangi uygulamalar açık` |
 | Masaüstleri | `sağdaki masaüstüne geç`, `başka bir ekrana geç`, `masaüstü 2'ye geç` |
-| Pencere ve sekme | `yeni sekme aç`, `sekmeyi kapat`, `sayfayı yenile`, `tam ekran yap`, `pencereyi sola yasla`, `pencereyi kapat` (öndeki pencere), `pencereleri kapat` (öndeki uygulamanın bütün pencereleri) |
+| Pencere ve sekme | `yeni sekme aç`, `sekmeyi kapat`, `sayfayı yenile`, `geri git`, `ileri git`, `kapattığım sekmeyi geri aç`, `tam ekran yap`, `pencereyi sola yasla`, `pencereyi kapat` (öndeki pencere), `pencereleri kapat` (öndeki uygulamanın bütün pencereleri). `yenile`, `geri git`, `ileri git`, `yeni sekme` ve sekme geçişi sadece tuşun bunu yaptığı uygulamada (tarayıcılar; Finder'da geri, ileri ve yeni sekme; Terminal'de yeni sekme) hemen yapılır; Mail gibi ⌘R'nin "Yanıtla" olduğu bir uygulamada ya da öndeki uygulama bilinmiyorsa cümle Claude'a gider. `Chrome'da yeni sekme aç` gibi uygulama adı söylenince o uygulamaya bakılır |
 | Kendi tarayıcında | `Chrome'dan 2048 oyununu aç`, `Safari'den Trendyol'u aç` (adı geçen tarayıcıda, Google'da arar ya da siteyi açar; YouTube'da arama sadece izlemek ya da dinlemek istediğinde) |
-| Yazma | `şunu yaz: toplantı notları` (öndeki uygulamada imlecin olduğu yere; Enter'a basmaz) |
+| Yazma | `şunu yaz: toplantı notları` (öndeki uygulamada imlecin olduğu yere; Enter'a basmaz). İki noktalı ya da tırnaklı metin olduğu gibi yazılır; iki noktasız `şunu yaz Anna'ya cevap yaz ve gönder` gibi bir iş cümlesi yazılmaz, Claude'a gider |
 | Basma | `Kaydet'e bas`, `New Session'a tıkla` (öndeki uygulamada; riskli düğmeler yine sorulur) |
-| Site ve arama | `YouTube'u aç`, `github.com'a git`, `Google'da Mac kısayolları ara` |
+| Site ve arama | `YouTube'u aç`, `github.com'a git`, `Google'da Mac kısayolları ara`. Noktalı bir ad ancak gerçek bir alan adıysa siteydi (`github.com`, `claude.ai`, `example.com.tr`); `rapor.pdf'yi aç` ve `main.py aç` dosya arar (`.py`, `.sh`, `.md`, `.zip`, `.app` gibi hem alan adı hem dosya sonu olanlar dosyadır; site demek için `main.py sitesini aç` de). Dosya bulunamazsa site açılmaz, cümle Claude'a gider |
 | Not | `not al: süt al` |
 | Takvim | `bugün takvimimde ne var` |
 | Sistem | `karanlık modu aç`, `ekranı kilitle` |
@@ -254,6 +266,22 @@ Kurallar seni korur: hiçbir şey kalıcı silinmez, Çöp Sepeti'ne gider; üst
 **Cevap ekranda, sorduğun şeyin yanında:** `bu ne`, `şu düğme ne işe yarıyor`, `burada ne yazıyor` gibi sorularda cevabı o şeyin yanında koyu bir kutuda yazar (kutudan o şeye ince bir çizgi gider). Tıklayınca ya da yazınca kaybolur; uzun cevap daha uzun kalır.
 
 **Sessiz mod:** Menü › **Sessiz Mod (cevabı ekrana yaz)** ya da `sessiz mod aç` / `yazarak cevap ver` dersen Handry konuşmaz, söyleyeceği her şeyi ekranın üstünde, çentiğin altında bir kutuda yazar. `sessiz modu kapat` / `sesli cevap ver` ile yeniden konuşur. (`sessize al` başka şey: Mac'in sesini kapatır.)
+
+### Ben dokununca dur: fareyi ya da klavyeyi sen alırsan Handry bırakır
+
+Handry fareyi ya da klavyeyi gerçekten kullanırken (yazarken, sürüklerken, tıklarken, bir "dur diyene kadar" döngüsünde) sen fareye ya da klavyeye dokunursan hemen durur ve söyler: yazdığı metin yarıda kalır, basılı tuşlar ve fare düğmesi bırakılır, "Sen fareyi kullandın, o yüzden durdum" der. Menü › Ayrıntılı ayarlar › **Ben dokununca dur** ile kapatılabilir (varsayılan açık). Küçük bir dokunuş sayılmaz: fareyi 12 pikselden az oynatmak durdurmaz; tıklama, kaydırma, daha çok hareket ya da bir tuş durdurur. ⌥Esc acil durdurmadır, buna ayrıca bakılmaz; Handry'nin kendi pencerelerine ve onay kartına yazıp basmak dokunuş sayılmaz (komutu Handry'nin çubuğuna yazman bir şeyi durdurmaz).
+
+Durduktan sonra bir şey kilitlenmez: Handry'nin yapay zekâsı bir sonraki fare ya da klavye işine geçmeden önce senin 1,5 saniye durulmanı bekler (en çok 10 saniye), sonra "kullanıcı fareyi kullandı, ekrana yeniden bak" notuyla devam eder; sen kullanmaya devam edersen hiçbir şey yapmadan kısaca "sen kullanırken durdum" der. Senin kendi komutların ("sesi kıs", "kopyala") hiç bekletilmez; okumak, bakmak ve ekran görüntüsü de beklemez. Dinleme sadece Handry girdi kullanırken açıktır; yazdığın metin, bastığın tuş ya da tıkladığın yer hiçbir yerde tutulmaz, yalnızca "dokundun" bilgisi ve zamanı vardır. Ek izin gerekmez; uygulamada Erişilebilirlik izni yoksa özellik sessizce kapalıdır (`node cli.js doctor` söyler).
+
+### Sadece göster modu: Handry gösterir, sen yaparsın
+
+Bir şeyi kendin yapmayı öğrenmek ya da Handry'nin bilgisayarına dokunmamasını istiyorsan: `sadece göster`, `bana göster, sen yapma` de (ya da Menü › Ayrıntılı ayarlar › **Sadece Göster**). Açıkken menü çubuğunda 👆 görünür. Handry bakar, okur, ekrana çizer, bekler ve sorar; ama hiçbir şeye basmaz, yazmaz, kaydırmaz, açmaz, kapatmaz, göndermez, taşımaz, silmez, çalmaz, zamanlamaz ve ayar değiştirmez. Bu istemde değil, kodda: Handry'nin her aracı ve hızlı yolu önce bu kurala bakar; listede olmayan (yeni) araçlar da reddedilir.
+
+`Safari'yi aç` gibi bir şey istersen nasıl yapılacağını **küçük adımlarla** gösterir: her seferinde tek adım, o adımı numarasıyla ekranda işaretler (ör. "1. Dock'taki Safari simgesine bas"), sen yapana kadar ekrana bakıp bekler, sonra sıradakini gösterir; bitince tek kısa cümleyle söyler. Adımın yeri henüz yoksa (açılacak bir pencere, bir menü) sadece önündeki adımı çizer. Her şey ekranda hazırsa birkaç adımı birden numaralı gösterebilir.
+
+Açıkken yine çalışanlar: okumalar ("açık uygulamalar neler", "ne çalıyor", takvim ve anımsatıcı listesi, hafızada arama), Handry'nin kendi modları (sessiz mod, ekranı izle, imleç, oyun modu), durdurma ve susturma, iptal etmek. Çalışmayanlar: sesi ya da parlaklığı değiştirmek, bir uygulamayı açmak, tuş basmak, tarif oynatmak, uygulama profilleri ("kes", "dur"), anında kelimeler, tetikleyiciler, "dur diyene kadar" döngüsü, zamanlanmış güç işlemleri ve komutlar, izleyicinin tıklaması, tuşu ve fotoğrafı. Zaten çalışan bir iş, mod açıldığı anda bir sonraki adımında durur.
+
+Çıkmak için: `tamam artık sen yap`, `sadece göster modunu kapat`. Mod yeniden başlatmada da korunur (Sessiz Mod gibi).
 
 ### Kalıcı ve takip eden etiket
 
@@ -408,6 +436,7 @@ Handry `/Applications`'ta değilse (örneğin ev klasöründeki Uygulamalar'days
 - **"Bu sitede hep":** Sürekli sorulan bir düğme için seçebilirsin. Para, sipariş, silme ve dışarıya giden şeyler (gönder, yayınla, paylaş, davet) hiç hatırlanmaz.
 - **Riski yapay zekâ ya da kurallar seçer,** bu yüzden kaçırabilir. Önemli işlerde ekrana bak; `⌥ Esc` her zaman durdurur.
 - **Sayfadaki yazılar komut sayılmaz.** Bir sitenin asistanı yönlendirmeye çalışan yazıları gizlenir.
+- **Takılan işe fren.** Model bir tıklamayı, tuşu ya da beklemeyi tekrar tekrar yapıyor ve ekranda hiçbir şey değişmiyorsa Handry üçüncüde ona durup yeniden bakmasını söyler, dördüncüde aynı hareketi reddeder, altıncıda işi durdurur ve sana neye takıldığını tek kısa satırla söyler. Kaydırma, ok tuşları, oyunlar, ses, müzik, dosyalar ve senin kendi söylediğin komutlar asla frenlenmez. `⌥ Esc` yine her şeyi hemen durdurur. Ayar: yapılandırmada `brake`; tek çalıştırmada `JEVIS_BRAKE=off`.
 - **Her şey kaydedilir:** Kim, ne yaptı, sonuç ne oldu, sana soruldu mu. Büyük pencerede **Yapılanlar** bölümünde görürsün. Şifreler kayda yazılmaz.
 
 ## Ayarlar
@@ -415,7 +444,7 @@ Handry `/Applications`'ta değilse (örneğin ev klasöründeki Uygulamalar'days
 | Nerede | Ne |
 |---|---|
 | Menü › Mod | Hazır ayarlar, tek seçimle: **Günlük** (sadece çağırınca dinler), **Eller Serbest** (sürekli dinler, ekranı izler, sesli cevap), **Sessiz Çalışma** (aynısı, cevap ekrana yazılır), **Oyun** (sürekli dinler, cevap yazılı, yönler ok tuşu). Elle bir ayarı değiştirirsen "Özel" görünür. Sormadan Yap hiçbir modla açılmaz. |
-| Menü › Ayrıntılı ayarlar | Tek tek ayarlar: Ses modunda çubuğu göster, Sessiz Mod, Ekranı İzle, Handry İmleci, Çentikteki Ada, Ekrandaki El |
+| Menü › Ayrıntılı ayarlar | Tek tek ayarlar: Ses modunda çubuğu göster, Sessiz Mod, Sadece Göster, Ben dokununca dur, Ekranı İzle, Handry İmleci, Çentikteki Ada, Ekrandaki El |
 | Menü › Kalem | Ekrana çizip sormak (`⌥ ⇧ P`) |
 | Menü › Ses Modu (Sürekli Dinle) | Sürekli dinler; açıkken menü çubuğunda 🎙 |
 | Menü › İzinler | Bütün macOS izinleri tek pencerede |
@@ -425,6 +454,8 @@ Handry `/Applications`'ta değilse (örneğin ev klasöründeki Uygulamalar'days
 | Menü › Çentikteki Ada | Hep, sadece çalışırken ya da hiç |
 | Menü › Handry İmleci | Kapalı, Handry fareyi kullanırken ya da hep; boyut |
 | Menü › Sessiz Mod | Handry konuşmak yerine cevabı ekrana yazar |
+| Menü › Sadece Göster | Handry bilgisayarına dokunmaz, nasıl yapılacağını numaralı adımlarla gösterir; açıkken menü çubuğunda 👆 |
+| Menü › Ben dokununca dur | Handry fareyi ya da klavyeyi kullanırken sen dokunursan hemen durur (varsayılan açık) |
 | Menü › Ekranı İzle | Açık / kapalı, Oto ya da dakikada 180…1 bakış |
 | Menü › Sormadan Yap | Riskli işlerden önce sormaz (her açılışta uyarır, Handry kapanınca sıfırlanır) |
 | Ayarlar › Kullanım | Bugün (ve farklıysa bu saat, bu hafta) modellerin yeni okuduğu ve yazdığı token, modele göre; kaç cevap ve kaç iş; önbellekten tekrar okunan ayrı yazılır; terminalde `node cli.js usage` |
@@ -438,6 +469,8 @@ Handry `/Applications`'ta değilse (örneğin ev klasöründeki Uygulamalar'days
 | Ayarlar › Durum | Jev, Claude, Chrome ve whisper hazır mı |
 | Ayarlar › Ses | Mac'in sesi ya da Gemini sesi (kendi Google AI anahtarınla); aşağıda |
 | Ayarlar › Jev | Jev (TypeSafe) anahtarını kaydet, kaldır, dene; yeni anahtar hemen çalışır |
+| Ayarlar › Güncelleme | Günde bir kez yeni sürüm var mı diye bak (varsayılan açık); **Şimdi denetle** |
+| Menü › Güncellemeleri Denetle… | Hemen bakar, sonucu Ayarlar › Güncelleme'de söyler |
 
 ### Gemini sesi (isteğe bağlı)
 
@@ -507,6 +540,8 @@ Ana penceredeki kartta **Claude'u Kur** ve **Giriş Yap** adımlarını yap. Gir
 **Ücretli mi?** Handry ücretsiz. Zor işler için Claude aboneliği gerekir.
 
 **Verilerim nereye gidiyor?** Kayıtlar, ayarlar ve öğrenilenler Mac'inde `~/.jevis` klasöründe durur. Zor işlerde yapılacak iş ve okunan sayfa bilgileri Claude'a gider. Jev anahtarı kullanırsan düğme seçimleri için sayfa bilgisi Jev'e de gider.
+
+**Handry kendi kendine bir şey indirir mi?** Hayır. Günde bir kez iki küçük dosyaya bakar (en yeni sürüm numarası ve imzası), yenisi varsa sadece haber verir; indirmek ve kurmak senin kararın. Kapatmak için Ayarlar › Güncelleme.
 
 **Jev nedir?** Hızlı karar veren küçük bir model: 300 düğmeden hangisi "Kaydet", bu tıklama riskli mi? Anahtar yoksa Handry aynı kararları kelimeler ve kurallarla verir; biraz daha sık sorar.
 

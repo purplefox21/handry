@@ -129,6 +129,22 @@
     "timeoutSec": 8,
     "quietActions": true
   },
+  "yield": {
+    "enabled": true
+  },
+  "brake": {
+    "enabled": true,
+    "warnAfter": 3,
+    "refuseAfter": 3,
+    "stopAfter": 6,
+    "idleSeconds": 90,
+    "waitSame": 3,
+    "waitSeconds": 60,
+    "waitChangeSeconds": 300,
+    "waitRefusalsToStop": 4,
+    "pilotCalls": 15,
+    "pointPercent": 1
+  },
   "watcher": {
     "enabled": true,
     "model": "claude-haiku-4-5",

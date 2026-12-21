@@ -49,6 +49,7 @@ import { ANSWERS } from './router.js';
 import { setActivity } from './activity.js';
 import { stepText } from './chats.js';
 import { noAsk as noAskMode } from '../guard/no-ask.js';
+import { showOnlyOn, showOnlyLine, routesAllowed } from '../guard/show-only.js';
 import { recordTalkRoute } from './usage.js';
 import { visualWhy, windowKey, pointerWithin, pointerLine } from './screen.js';
 import { whyCode } from './sight.js';
@@ -79,7 +80,8 @@ const TRIGGER_PER_SECOND = 2;
 // why a loop stopped by itself, for the line in the bar
 const LOOP_WHY = {
   front_changed: ['öndeki uygulama değişti', 'the app in front changed'], failed: ['bir adım olmadı', 'a step failed'], max_time: ['5 dakika doldu', '5 minutes passed'],
-  max_beats: ['500 kez oldu', '500 times'], stop_flag: ['acil durdurma', 'emergency stop'], new_command: ['yeni komut', 'a new command']
+  max_beats: ['500 kez oldu', '500 times'], stop_flag: ['acil durdurma', 'emergency stop'], new_command: ['yeni komut', 'a new command'],
+  user_took_over: ['sen fareye ya da klavyeye dokundun', 'you touched the mouse or keyboard']
 };
 /** "Durdum: 42 kez." */
 export function loopLine(end) {
@@ -263,6 +265,8 @@ function voiceSettings() {
  *              pickCandidate, stillThere, clearCandidates, candidatesLine }); null: none
  *   instant    core/instant.js createInstant() (or a fake) or null: the front app's instant words (S19): { current,
  *              listed, allow, accept, forget, take, run }
+ *   brakeTurn  () => void: a new pilot turn begins (core/brake.js › markTurn: the pilot's MCP process, which outlives
+ *              turns, starts counting again); null: not told
  */
 export function createTalk(deps) {
   const {
@@ -272,7 +276,7 @@ export function createTalk(deps) {
     pilot = null, pilotActing = () => true, busyElsewhere = () => false, defaultBrain = () => 'claude-code',
     noAsk = noAskMode, talkLog = process.env.JEVIS_HOME ? true : null,
     sight = null, rememberShot = () => {}, pointer = null, watchers = null,
-    sightMode = null, candidates = candidateList, instant = null
+    sightMode = null, candidates = candidateList, instant = null, brakeTurn = null
   } = deps;
   const sightNow = () => { if (!sight) return 'off'; try { return (sightMode ? sightMode() : 'auto') || 'auto'; } catch { return 'auto'; } };
   const routeLog = typeof talkLog === 'function' ? talkLog : talkLog ? recordTalkRoute : null;
@@ -459,7 +463,7 @@ export function createTalk(deps) {
     }
     if (lat) stamp(lat, 'jobMs');
     let resolveFinished;
-    job = { id, text, source, voice, steps, startedAt: now(), queue: [], adds: [], input, handle, finished: new Promise(r => { resolveFinished = r; }) };
+    job = { id, text, source, voice, steps, startedAt: now(), queue: [], adds: [], input, handle, send, finished: new Promise(r => { resolveFinished = r; }) };
     const mine = job;
     send({ type: 'job', phase: 'start', text });
     // a long job: once, a few words so the silence doesn't feel like nothing is happening
@@ -539,11 +543,12 @@ export function createTalk(deps) {
     return FAILED_TEXT.test(result);
   }
 
-  function cancelJob({ silent = false } = {}) {
+  // halt: the job ends without the emergency stop's flag (the brake: the session goes on, nothing else is blocked)
+  function cancelJob({ silent = false, halt = false } = {}) {
     if (!job) return false;
     job.queue.splice(0).forEach(q => q.resolve({ type: 'done', text: T('Durduruldu.', 'Stopped.'), stopped: true }));
     job.silenced = silent;
-    job.handle.abort();
+    if (halt && typeof job.handle.halt === 'function') job.handle.halt(); else job.handle.abort();
     return true;
   }
 
@@ -662,6 +667,7 @@ export function createTalk(deps) {
     let resolveFinished;
     const pt = { id, text, startedAt: now(), steps: [], voice, sinks: [onEvent], added: [], stream: null, shown: '', locked: false, stopped: false, silenced: false, offTool: false, finished: new Promise(r => { resolveFinished = r; }) };
     pilotTurn = pt;
+    try { brakeTurn?.(); } catch {} // (S20-C) a new turn: the brake in the pilot's MCP process counts again from nothing
     lastExchangeAt = now();
     const emit = ev => { try { pt.sinks.at(-1)(ev); } catch {} };
     const show = (kind, t) => emit({ type: 'talk', phase: 'end', kind, text: t, model: modelName(pilot.model) });
@@ -923,7 +929,7 @@ export function createTalk(deps) {
     // A trigger the user set ("her 'sonraki' dediğimde sağ ok'a bas", core/triggers.js): the whole utterance is its
     // phrase. Run like a typed command through the fast lane (the guard still asks before risky presses). A hush
     // word that is also a trigger ("kes") hushes first when there is something to hush.
-    const trig = matchTrigger(said);
+    const trig = showOnlyOn() ? null : matchTrigger(said); // (show-only mode: a trigger would press something)
     if (trig && !(HUSH.test(said) && (cut || speaker?.speaking() || job))) {
       if (u.open && !named && u.confidence != null && u.confidence >= 0 && u.confidence < TRIGGER_MIN_CONFIDENCE) return finish('unsure');
       if (dialogOpen()) return finish('ignore');
@@ -1087,7 +1093,8 @@ export function createTalk(deps) {
       const steps = g?.decision?.steps || [];
       const profileStep = steps.some(st => st.decision?.route === 'profile');
       const waitsForTalker = u.open && !named && steps.some(st => TALKER_FIRST_ROUTES.has(st.decision?.route));
-      if (g?.fast && steps.length && steps.every(st => st.decision?.certain) && !waitsForTalker) {
+      // (show-only mode: a sure rule that would act isn't done; the pilot shows how)
+      if (g?.fast && steps.length && steps.every(st => st.decision?.certain) && !waitsForTalker && routesAllowed(steps.map(st => st.decision?.route), steps.map(st => st.decision?.args))) {
         if (job || pilotTurn) {
           // (the pilot is on: next to the running job or pilot turn, on the fast path alone; not done → the pilot)
           const out = await trySide(text, { u, voice, onEvent, lat, decision: g.decision });
@@ -1150,6 +1157,8 @@ export function createTalk(deps) {
       // "Sormadan Yap" (read only here: only the app's menu turns it on)
       let askOff = false;
       try { askOff = Boolean(noAsk()); } catch {}
+      // "Sadece göster" (read only here: the app's menu and the voice rule turn it on): nothing is done to the Mac, only shown
+      if (showOnlyOn()) lines.push(showOnlyLine());
       if (askOff) lines.push(T(`[Kullanıcı Sormadan Yap modunu açtı: para dışındaki işler için "emin misin", "silinsin mi" diye sorma, yap. Para (öde, satın al, sipariş, abone ol) yine ${APP.genitive} kendi penceresiyle sorulur.]`,
         `[The user turned on do-without-asking: for anything but money don't ask "are you sure", "should I delete it": do it. Money (pay, buy, order, subscribe) is still asked by ${APP_NAME}'s own dialog.]`));
       if (dialogOpen()) lines.push(T('[Bir onay penceresi açık ve kullanıcının cevabını bekliyor]', '[A confirmation dialog is open, waiting for the user]'));
@@ -1558,6 +1567,36 @@ export function createTalk(deps) {
         try { routeLog({ t: t0, kind: 'instant', path: 'instant', ms: lat.totalMs, heardMs: lat.heardMs, open: true, named: false, explicit: null, strict: null, duringJob: lat.duringJob, conf: typeof b.confidence === 'number' && b.confidence >= 0 ? b.confidence : null, words: said.split(' ').length, source: 'voice' }); } catch {}
       }
       return { ok, ran: ok, commandId: entry.commandId, backMs, ms: lat.totalMs, ...(ok ? {} : { reason: 'failed' }) };
+    },
+    /**
+     * The brake (core/brake.js) stopped something: sig { role: 'pilot' | 'worker', line, … } from an MCP process.
+     * The pilot's running turn is interrupted (the session lives); the worker's job is halted (no STOP flag). One short
+     * line to the user (the bar, and the voice when the turn was spoken). false: nothing of this talk's was running
+     * (abortActive, when given, ends a run that isn't the talk's own: the window, a timer, the phone).
+     */
+    brake(sig = {}, { abortActive = null } = {}) {
+      const line = String(sig.line || T('Takıldım; durdum.', 'I got stuck; I stopped.'));
+      if (sig.role === 'pilot' && pilotTurn && !pilotTurn.stopped) {
+        const pt = pilotTurn;
+        try { pt.sinks.at(-1)({ type: 'talk', phase: 'note', text: line }); } catch {}
+        if (pt.voice && !pt.silenced) speaker?.say(line);
+        stopPilot();
+        return true;
+      }
+      if (sig.role === 'worker' && job) {
+        const j = job;
+        try { j.send?.({ type: 'talk', phase: 'note', text: line }); } catch {}
+        if (j.voice && !j.silenced) speaker?.say(line);
+        cancelJob({ halt: true });
+        return true;
+      }
+      if (sig.role === 'worker' && abortActive) {
+        let ended = false;
+        try { ended = abortActive() !== false; } catch { ended = false; }
+        if (ended) { try { notice(line); } catch {} }
+        return ended;
+      }
+      return false;
     },
     /** ⌥Esc / the Stop button: quiet, and the job's result isn't said. */
     stopped() { speaker?.hush(); stopLoop('stop_flag', { quiet: true }); if (job) job.silenced = true; stopPilot({ silent: true }); },

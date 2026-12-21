@@ -25,6 +25,8 @@ import { fileURLToPath } from 'node:url';
 import { HOME, config } from './config.js';
 import { T, lang } from './i18n.js';
 import { fold } from './nojev.js';
+import { direct } from '../guard/direct.js';
+import { planRefusal, guarded } from '../guard/show-only.js';
 
 const BUILTIN_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'profiles');
 const userDir = () => path.join(HOME, 'profiles');
@@ -544,11 +546,14 @@ const textOf = r => (r?.content || []).filter(c => c.type === 'text').map(c => c
  */
 export async function runPlan(plan, { callTool = null, onEvent = () => {} } = {}) {
   if (!plan) return { ok: false, text: T('Böyle bir profil komutu yok.', 'There is no such profile command.') };
-  const call = callTool || (await import('./tools.js')).callTool;
+  // "sadece göster" modu: the whole command is refused before its first key (guard/show-only.js)
+  const refused = planRefusal(plan);
+  if (refused) return { ok: false, text: refused.split('\n')[0] };
+  const call = guarded(callTool || (await import('./tools.js')).callTool);
   for (const [tool, a] of plan.steps) {
     if (tool === 'wait') { await sleep(a.ms); continue; }
     onEvent({ type: 'tool', name: tool, args: a });
-    const r = await call(tool, a);
+    const r = await direct(() => call(tool, a)); // the user's own words read by a profile's rule (guard/direct.js)
     const text = textOf(r);
     onEvent({ type: 'tool_result', name: tool, text, isError: Boolean(r?.isError) });
     if (r?.isError) return { ok: false, text: String(text).split('\n')[0] };

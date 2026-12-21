@@ -350,3 +350,15 @@ async function resample(chunks, fromRate, toRate) {
   source.start();
   return (await offline.startRendering()).getChannelData(0);
 }
+
+// The update notice (core/update.js): one quiet line, the same words in the bar and in the window. The server
+// says whether something newer is waiting (GET /api/update); the line has the page's button and a "Later".
+const updateApi = {
+  async state() { try { const r = await api('/api/update'); return r.ok ? await r.json() : null; } catch { return null; } },
+  async later(version) { try { const r = await api('/api/update/later', { method: 'POST', body: JSON.stringify({ version }) }); return r.ok ? await r.json() : null; } catch { return null; } },
+  text(u) {
+    const v = u.available.version;
+    const note = u.available.note ? `: ${u.available.note}` : '.';
+    return T(`${APP_NAME} ${v} hazır${note}`, `${APP_NAME} ${v} is ready${note}`);
+  }
+};

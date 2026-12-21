@@ -693,6 +693,50 @@ $('jevTestBtn').addEventListener('click', async () => {
   if (r) { showJev(r); jevNote(r.text); }
 });
 
+// The update notice (core/update.js): a quiet line under the top bar when a newer, signed version is out, and
+// Settings › Updates (the daily-check switch, "Check now"). Nothing is downloaded: the button opens the download page.
+function updateNote(text) {
+  const note = $('updateNote');
+  note.textContent = text || '';
+  note.hidden = !text;
+}
+
+function showUpdate(u) {
+  if (!u || u.error) return;
+  $('updateToggle').checked = u.enabled !== false;
+  const banner = $('updateBanner');
+  banner.hidden = !u.available;
+  if (u.available) {
+    $('updateText').textContent = updateApi.text(u);
+    $('updateOpen').href = u.pageUrl;
+    banner.dataset.version = u.available.version;
+  }
+}
+
+async function loadUpdate() { showUpdate(await updateApi.state()); }
+$('updateLater').addEventListener('click', async () => showUpdate(await updateApi.later($('updateBanner').dataset.version)));
+$('updateToggle').addEventListener('change', async () => {
+  const res = await api('/api/update/settings', { method: 'POST', body: JSON.stringify({ check: $('updateToggle').checked }) });
+  const u = await res.json().catch(() => ({}));
+  if (res.ok) { showUpdate(u); updateNote($('updateToggle').checked ? T('Günde bir kez bakacak.', "Will look once a day.") : T('Günlük denetim kapalı; menüden elle denetleyebilirsin.', 'The daily check is off; you can still check from the menu.')); }
+  else updateNote(u.error);
+});
+async function checkUpdates() {
+  const b = $('updateCheckBtn');
+  b.disabled = true;
+  updateNote(T('Bakılıyor…', 'Checking…'));
+  try {
+    const res = await api('/api/update/check', { method: 'POST', body: '{}' });
+    const u = await res.json().catch(() => ({}));
+    if (res.ok) { showUpdate(u); updateNote(u.text); } else updateNote(u.error || T('Denetlenemedi.', "Couldn't check."));
+  } finally { b.disabled = false; }
+}
+$('updateCheckBtn').addEventListener('click', checkUpdates);
+loadUpdate();
+setInterval(loadUpdate, 10 * 60 * 1000);
+// The app's menu "Check for Updates…" opens the window and calls this.
+window.handryUpdates = { check: () => { openDrawer('settingsDrawer'); return checkUpdates(); } };
+
 // Language: Türkçe, English or the Mac's own. Handry.app notices the change and
 // restarts itself with its server: the page waits until the server answers
 // again, then reloads. A server on its own (npm start) keeps answering, so the

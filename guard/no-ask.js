@@ -16,6 +16,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { HOME, config } from '../core/config.js';
 import { APP_NAME } from '../core/brand.js';
 import { T } from '../core/i18n.js';
+import { matchWords } from '../core/riskwords.js';
 
 const REAL_HOME = path.join(os.homedir(), '.jevis');
 const CACHE_MS = 500;
@@ -84,7 +85,8 @@ const MONEY = /(?<![\p{L}])(?:(?:pay|payment|purchase|buy|order|checkout|check o
 
 /** The money word in these words, or null. */
 export function moneyWord(text) {
-  const m = String(text || '').match(MONEY);
+  // the text is made plain first (upper case Turkish, look-alike letters, invisible characters: core/riskwords.js)
+  const m = matchWords(MONEY, text);
   return m ? m[0] : null;
 }
 

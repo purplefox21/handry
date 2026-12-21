@@ -11,6 +11,8 @@ import { T } from '../core/i18n.js';
 import { actionKind } from '../core/jev.js';
 import { remoteReady, startRemote } from './remote-approve.js';
 import { noAsk, keepsAsking, noteNoAsk } from './no-ask.js';
+import { hasWord, testWords } from '../core/riskwords.js';
+import { riskyWord } from '../core/nojev.js';
 
 // While one of these dialogs is up, the hands must not touch the screen: a
 // click could otherwise answer "Evet" itself. The mark is a file, so it holds
@@ -85,20 +87,21 @@ function showDialog(kind, heading, text, seconds, buttons, done) {
   return { kill: () => { killed = true; child?.kill(); } };
 }
 
-const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const hasWord = (text, word) => new RegExp(`(^|[^\\p{L}])${escapeRe(word)}($|[^\\p{L}])`, 'iu').test(text);
+// hasWord (core/riskwords.js): whole words, with the text made plain first (SİL, SATIN AL, look-alike letters)
 
 /**
  * Should this element action be confirmed?
- * element: { name, role, ctx }, riskP: Jev's risk probability (or null),
+ * element: { name, role, ctx, dialogText }, riskP: Jev's risk probability (or null),
  * host: current site; confirm.sites[host] can add alwaysAsk / neverAsk words.
+ * dialogText: what the sheet, dialog or alert around a pressed button says (hands/desktop.js › dialogTextFor): a
+ * button is judged with it ("Tamam" under "Bu raporu silmek istiyor musunuz?").
  */
 export function needsConfirm(element, riskP, host = '') {
   const c = config().confirm;
   if (!c.enabled) return { ask: false };
   // "Sormadan yap" mode (guard/no-ask.js): no risk judgment at all, only the money floor still asks.
   if (noAsk()) {
-    const money = keepsAsking(element.name);
+    const money = keepsAsking(`${element.name || ''} ${element.dialogText || ''}`);
     if (!money) { noteNoAsk(element.name); return { ask: false, noAsk: true }; }
     return { ask: true, hard: true, money: true, keep: true, reason: T(`para: "${money}" (sormadan yap modunda da sorulur)`, `money: "${money}" (asked in no-ask mode too)`) };
   }
@@ -111,10 +114,16 @@ export function needsConfirm(element, riskP, host = '') {
   if (always) return { ask: true, hard: true, reason: T(`her zaman sorulacaklar listesinde: "${always}"`, `on the always-ask list: "${always}"`) };
   // Strong words always ask. Soft ones ("sil", "delete") ask unless Jev is
   // nearly sure it's harmless, like "Tümünü Sil" on a calculator.
+  const said = element.dialogText || '';
   const keyword = c.keywords.find(w => hasWord(element.name || '', w));
   if (keyword) return { ask: true, hard: true, reason: T(`riskli kelime: "${keyword}"`, `risky word: "${keyword}"`) };
-  const soft = c.softKeywords.find(w => hasWord(element.name || '', w));
+  const sayKeyword = said && c.keywords.find(w => hasWord(said, w));
+  if (sayKeyword) return { ask: true, hard: true, reason: T(`pencerede riskli kelime: "${sayKeyword}"`, `risky word in the dialog: "${sayKeyword}"`) };
+  const soft = c.softKeywords.find(w => hasWord(element.name || '', w)) || (said && c.softKeywords.find(w => hasWord(said, w)));
   if (soft && (riskP === null || riskP === undefined || riskP >= c.keywordFloor)) return { ask: true, reason: T(`riskli kelime: "${soft}"`, `risky word: "${soft}"`) };
+  // the dialog's own words too ("silmek", "kaydetmek": the word list with Turkish endings that Jev-less mode uses); a soft verdict
+  const sayRisk = said && riskyWord(said);
+  if (sayRisk && (riskP === null || riskP === undefined || riskP >= c.keywordFloor)) return { ask: true, reason: T(`pencerede riskli kelime: "${sayRisk}"`, `risky word in the dialog: "${sayRisk}"`) };
   if (riskP !== null && riskP !== undefined && riskP >= c.riskThreshold) {
     return { ask: true, reason: T(`Jev bu işlemi riskli buldu (%${Math.round(riskP * 100)})`, `Jev found this action risky (${Math.round(riskP * 100)}%)`) };
   }
@@ -199,7 +208,8 @@ const sameName = (a, b) => String(a || '').trim().toLocaleLowerCase('tr') === St
  * Never remembered, asked every time: money and orders, deleting, and what goes out to other people
  * (sending, publishing, posting, sharing, inviting, submitting for review, releasing).
  */
-export const rememberable = name => !/(öde|ödeme|satın|sipariş|pay|purchase|buy|checkout|order|sil|delete|remove|kaldır|çöp|trash|transfer|send|gönder|submit|publish|yayınla|yayımla|post|share|paylaş|invite|davet|review|release)/i.test(String(name || ''));
+const NEVER_REMEMBERED = /(öde|ödeme|satın|sipariş|pay|purchase|buy|checkout|order|sil|delete|remove|kaldır|çöp|trash|transfer|send|gönder|submit|publish|yayınla|yayımla|post|share|paylaş|invite|davet|review|release)/;
+export const rememberable = name => !testWords(NEVER_REMEMBERED, name);
 
 export function allowOnSite(host, name) {
   if (!host || !name || !rememberable(name)) return;

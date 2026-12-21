@@ -8,6 +8,8 @@ import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprot
 import { TOOLS, INSTRUCTIONS, MORE_TOOLS, callTool, moreTools } from '../core/tools.js';
 import { lookAfterActions } from '../hands/desktop.js';
 import { jevOff } from '../core/jev.js';
+import * as brake from '../core/brake.js';
+import { servesModel } from '../guard/direct.js';
 import { eyeOff } from '../core/eye.js';
 import { MCP_NAME, HANDLE } from '../core/brand.js';
 
@@ -17,6 +19,14 @@ process.env.JEVIS_RUN_ID ||= `mcp-${Date.now().toString(36)}`;
 
 // Desktop actions answer with what changed in the window (hands/desktop.js › after): no look after each step.
 lookAfterActions(true);
+
+// The brake (core/brake.js): this process is a model's hands, so a model that repeats an action that changes nothing is
+// told, refused and in the end stopped. Not in the app's own process (its fast path, loops and triggers are the user's
+// own commands). Config `brake`; JEVIS_BRAKE=off.
+brake.enable();
+
+// What is asked for here comes from a model: a sentence it gives handry_do ("enter'a bas") is not the user's own (guard/direct.js).
+servesModel();
 
 // Handry's own worker (brain/common.js › mcpServer) sets JEVIS_TOOLSET: "basic" lists the everyday tools and
 // more_tools, which switches the other groups on for this session. The worker's brain prompt already carries the

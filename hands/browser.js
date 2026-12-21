@@ -725,12 +725,48 @@ async function settle(page) {
   await page.waitForLoadState('domcontentloaded', { timeout: 8000 }).catch(() => {});
 }
 
+/**
+ * A cheap fingerprint of what the page shows (S20-C, the brake): its title, text, form values and states. null when the
+ * page can't be judged this way: a big canvas, video or frame (a game, a player: what changes there is not in the text).
+ */
+export function pageSigInFrame() {
+  for (const e of document.querySelectorAll('canvas, iframe, embed, object, video')) {
+    const r = e.getBoundingClientRect();
+    if (r.width >= 200 && r.height >= 150) return null;
+  }
+  let h = 5381;
+  const feed = s => { for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; };
+  const body = String(document.body?.innerText || '');
+  feed(document.title); feed(body.slice(0, 60000));
+  for (const el of [...document.querySelectorAll('input, textarea, select, [aria-checked], [aria-expanded], [aria-selected], [aria-pressed], [aria-current], details')].slice(0, 400)) {
+    feed(String(el.value ?? '')); feed(el.checked ? '1' : '0'); feed(el.open ? '1' : '0');
+    for (const a of ['aria-checked', 'aria-expanded', 'aria-selected', 'aria-pressed', 'aria-current']) feed(el.getAttribute(a) || '');
+  }
+  return `${h}:${body.length}`;
+}
+const pageSig = page => withTimeout(page.mainFrame().evaluate(pageSigInFrame).catch(() => null), 800, null);
+
+/** The start of an action: the page's address and fingerprint, to tell afterwards whether anything changed. */
+async function beginAction(page) {
+  return { url: page.url(), sig: await pageSig(page) };
+}
+
 async function outcome(page, before) {
   const url = page.url();
+  // changed: did the page change? true / false; null = unknown (a canvas, a video, a failed look): the brake never counts it
+  let changed = null;
+  if (url !== before.url) changed = true;
+  else if (before.sig) {
+    let sig = await pageSig(page);
+    // a script may still be on its way: one more look when nothing seems to have changed
+    if (sig && sig === before.sig) { await sleep(250); sig = await pageSig(page); }
+    changed = sig ? sig !== before.sig : null;
+  }
   return {
     url,
     title: await page.title().catch(() => ''),
     navigated: url !== before.url,
+    changed,
     alerts: await withTimeout(page.mainFrame().evaluate(alertsInFrame, T('Geçersiz alan', 'Invalid field')).catch(() => []), 1500, [])
   };
 }
@@ -858,7 +894,7 @@ export async function read({ text = true } = {}) {
 
 export async function click(target, { risk = true, purpose = 'click', scope } = {}) {
   const page = await activePage();
-  const before = { url: page.url() };
+  const before = await beginAction(page);
   const { loc, item, pick } = await resolve(page, target, purpose, { withRisk: risk, scope });
   if (await loc.evaluate(el => el.tagName === 'INPUT' && el.type === 'file')) {
     throw new JevisError('WRONG_TOOL', T('Bu bir dosya seçme alanı; dosya yüklemek için upload kullanın.', 'This is a file field; use upload (browser_upload) to upload a file.'));
@@ -881,7 +917,7 @@ export async function click(target, { risk = true, purpose = 'click', scope } = 
 
 export async function type(target, text, { submit = false, append = false } = {}) {
   const page = await activePage();
-  const before = { url: page.url() };
+  const before = await beginAction(page);
   const { loc, item, pick } = await resolve(page, target, 'type');
   let approval = null;
   if (submit) {
@@ -1134,7 +1170,7 @@ export async function currentHost() {
 
 export async function select(target, option) {
   const page = await activePage();
-  const before = { url: page.url() };
+  const before = await beginAction(page);
   const { loc, item, pick } = await resolve(page, target, 'select');
   // The target may be a styled box with the real <select> inside it.
   const native = (await loc.evaluateHandle(el => (el.tagName === 'SELECT' ? el : el.querySelector('select')))).asElement();
@@ -1169,7 +1205,7 @@ export async function select(target, option) {
 
 export async function check(target, on = true) {
   const page = await activePage();
-  const before = { url: page.url() };
+  const before = await beginAction(page);
   const { loc, item, pick } = await resolve(page, target, 'check');
   const readState = () => loc.evaluate(el => {
     const control = el.control || (el.tagName === 'INPUT' ? el : el.querySelector('input[type=checkbox], input[type=radio]'));
@@ -1191,7 +1227,7 @@ export async function upload(target, filePath) {
   if (!fs.existsSync(abs)) throw new JevisError('NOT_FOUND', T(`Dosya yok: ${abs}`, `No such file: ${abs}`));
   if (fs.statSync(abs).isDirectory()) throw new JevisError('BAD_ARGS', T(`${abs} bir klasör; yüklenecek dosyanın kendisini ver.`, `${abs} is a folder; give the file itself.`));
   const page = await activePage();
-  const before = { url: page.url() };
+  const before = await beginAction(page);
   let bulunan;
   try {
     bulunan = await resolve(page, target, 'upload');
@@ -1246,7 +1282,7 @@ async function dosyaAlaniSec(page, target) {
 
 export async function press(keys) {
   const page = await activePage();
-  const before = { url: page.url() };
+  const before = await beginAction(page);
   let approval = null;
   if (/^(Enter|Return)$/i.test(keys)) {
     const focused = await page.mainFrame().evaluate(focusedInFrame).catch(() => '');
@@ -1261,6 +1297,7 @@ export async function press(keys) {
 
 export async function scroll(direction = 'down', amount = 600) {
   const page = await activePage();
+  const startY = await page.evaluate(() => Math.round(scrollY)).catch(() => null);
   if (human.humanOn(page)) {
     await human.wheel(page, direction === 'up' ? -amount : amount);
   } else {
@@ -1270,7 +1307,8 @@ export async function scroll(direction = 'down', amount = 600) {
   }
   await sleep(350);
   const pos = await page.evaluate(() => ({ y: Math.round(scrollY), max: Math.max(0, Math.round(document.documentElement.scrollHeight - innerHeight)) }));
-  return { url: page.url(), scrollY: pos.y, maxY: pos.max };
+  // changed: did the page move (the end of a page changes nothing; the brake only reminds then)
+  return { url: page.url(), scrollY: pos.y, maxY: pos.max, changed: startY === null ? null : pos.y !== startY };
 }
 
 export async function back() {

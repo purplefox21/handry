@@ -30,6 +30,7 @@ import * as desktop from '../hands/desktop.js';
 import { getIndex } from './computer.js';
 import { dialogOpen as confirmOpen } from '../guard/confirm.js';
 import { captureLatest, clearLatest } from './watch.js';
+import { testWords } from './riskwords.js';
 
 const clean = s => String(s ?? '').replace(/[‎‏‪-‮]/g, '').replace(/\s+/g, ' ').trim();
 const clip = (s, n) => { const t = clean(s); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
@@ -50,7 +51,7 @@ const FIELD = new Set(['text field', 'text area', 'search field', 'password fiel
 const TOGGLE = new Set(['checkbox', 'radio', 'toggle', 'switch']);
 
 const roleName = e => SUBROLE[e.subrole] || ROLE[e.role] || clean(e.role).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase() || 'element';
-const isSecret = e => e.subrole === 'SecureTextField' || SECRET.test(`${e.role || ''} ${e.subrole || ''} ${e.name || ''}`);
+const isSecret = e => e.subrole === 'SecureTextField' || testWords(SECRET, `${e.role || ''} ${e.subrole || ''} ${e.name || ''}`);
 
 /** One compact line for a control, or '' when there is nothing to call it by. */
 function controlLine(e) {
@@ -800,7 +801,7 @@ export function pointerLine(p) {
   const title = clip(p.window?.title, 50);
   const win = app ? `${app}${title && title !== app ? ` — "${title}"` : ''}` : '';
   const c = p.control;
-  const name = clip(c?.name, 60) || (SECRET.test(`${c?.role || ''} ${c?.subrole || ''}`) ? '' : clip(c?.value, 40));
+  const name = clip(c?.name, 60) || (testWords(SECRET, `${c?.role || ''} ${c?.subrole || ''}`) ? '' : clip(c?.value, 40));
   const role = c ? roleName(c) : '';
   if (win && name) {
     return T(`[İmleç ${where}: ${win} › "${name}" ${ROLE_TR[role] || 'öğesinin'} üstünde]`, `[Pointer ${where}: ${win} › over the "${name}" ${role}]`);

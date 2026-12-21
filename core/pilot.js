@@ -49,6 +49,7 @@ import { summary as knownOnThisMac } from './computer.js';
 import { factLines } from './memory.js';
 import { fromClaudeResult, recordEntries } from './usage.js';
 import { sightMode } from './sight.js';
+import { SHOW_ONLY_RULES } from '../guard/show-only.js';
 
 export function settings() {
   const p = config().pilot || {};
@@ -157,6 +158,7 @@ How you act:
 - "Claude", "Claude Code", "Claude oturumu" mean Claude Code in VS Code (projects below) or the Claude app, never iCloud. Work inside a code project ("bu projede şöyle bir sorun var, düzelt") goes to Claude Code with ${MCP_NAME}_do: "<proje> projesinde Claude'a şunu yaptır: <request>" (a new session) or "<proje>'deki Claude'a şunu yaz: <text>" (the open one).
 - What we did, what is on the screen, what was said earlier: answer from the conversation, the block and the [Hafızadan] lines, without tools; for an earlier day you don't see, memory_search; if nothing holds it, say you don't remember. Never make up live facts (weather, news, what is open, files, mail): look with a tool or hand off. Never say a job is done before a job line says so.
 - Eye tracking, hand gestures and scrolling by itself while the user reads are not in this version: say so in one sentence.
+${SHOW_ONLY_RULES()}
 
 Examples (the user's words → your reply):
 "sesi biraz kıs" → mac_action, then: -

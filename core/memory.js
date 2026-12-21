@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { homeDir } from './config.js';
 import { T } from './i18n.js';
+import { testWords } from './riskwords.js';
 
 const dir = () => homeDir('memory');
 const factsFile = () => path.join(dir(), 'facts.json');
@@ -32,7 +33,7 @@ const STOP = new Set(['ve', 'ile', 'bir', 'bu', 'şu', 'o', 'de', 'da', 'mi', 'm
 const keys = s => [...new Set(fold(s).split(' ').map(w => w.replace(/'.*$/, '')).filter(w => w.length > 1 && !STOP.has(w)).map(w => (w.length > 5 ? w.slice(0, 5) : w)))];
 
 /** A password, a code or a key said as a fact: not kept here. */
-export const looksSecret = text => /(?:şifre|parola|password|passcode|pin kodu|api key|api anahtar|token|secret)\p{L}*\s*(?:[:=]|\p{L}*\s+\S*\d)/iu.test(String(text))
+export const looksSecret = text => testWords(/(?:şifre|parola|password|passcode|pin kodu|api key|api anahtar|token|secret)\p{L}*\s*(?:[:=]|\p{L}*\s+\S*\d)/iu, text)
   || /\b(?:sk|pk|ghp|xox[bp])[-_][A-Za-z0-9_-]{12,}/.test(String(text));
 
 let cache = null;

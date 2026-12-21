@@ -16,6 +16,7 @@
 // - the page guard hides text with well-known prompt-injection phrases and
 //   notices login, code and CAPTCHA pages by their words.
 import { T } from './i18n.js';
+import { testWords, matchWords } from './riskwords.js';
 
 // ---------------------------------------------------------------------------
 // Words
@@ -280,7 +281,7 @@ export function pickElement(instruction, labels, { withRisk = false, page = {} }
   if (withRisk) {
     const label = pick.index !== null ? labels[pick.index] : '';
     // "Evet", "OK", "Continue": what they do is in the question around them ("Bu uygulamayı silmek istiyor musunuz?").
-    const around = GENERIC.test(parseLabel(label).name) ? ` ${page.title || ''} ${page.window || ''} ${[].concat(page.texts || []).join(' ')}` : '';
+    const around = isGenericLabel(parseLabel(label).name) ? ` ${page.title || ''} ${page.window || ''} ${[].concat(page.texts || []).join(' ')}` : '';
     pick.risk = riskOf(`${instruction} ${label}${around}`);
   }
   return pick;
@@ -311,17 +312,26 @@ const GENERIC = /^\s*(?:yes|evet|ok|okay|tamam|continue|devam|devam et|confirm|o
 // Where pressing Enter sends something to other people.
 const OUTGOING = /(?<![\p{L}])(?:mesaj|message|yorum|comment|reply|yanıt|cevap|tweet|post|chat|sohbet|kime|alıcı|to)(?![\p{L}])/iu;
 
+/** The risky word in these words (the word lists above, text made plain first: SİL, SATIN AL, look-alike letters), or null. */
+export function riskyWord(text) {
+  return matchWords(RISKY, text)?.[0] ?? null;
+}
+
+/** Does this label only say yes ("Tamam", "OK", "Devam")? What it does is in the question around it. */
+export const isGenericLabel = text => testWords(GENERIC, text);
+
 /** core/jev.js isRisky without Jev: high for words of sending, paying, deleting or saving; for Enter, by the field it is pressed in. */
 export function riskOf(text) {
   const s = String(text);
   // "Type into "Message" and press Enter to submit", "Press Enter after typing into "Ara"", "Press Enter in "…" (this may submit a form)"
   if (/press enter/i.test(s)) {
     const field = s.match(/"([^"]*)"/)?.[1] || '';
-    if (HARMLESS.test(field)) return 0.05;
-    return OUTGOING.test(field) || RISKY.test(field) ? 0.85 : 0.4;
+    if (testWords(HARMLESS, field)) return 0.05;
+    return testWords(OUTGOING, field) || testWords(RISKY, field) ? 0.85 : 0.4;
   }
-  if (RISKY.test(s)) return 0.85;
-  return HARMLESS.test(s) ? 0.05 : 0.1;
+  if (testWords(RISKY, s)) return 0.85;
+  if (testWords(HARMLESS, s)) return 0.05;
+  return 0.1;
 }
 
 // ---------------------------------------------------------------------------
@@ -362,7 +372,13 @@ const MANY = '\\sve\\s|\\ssonra\\s|\\sardından\\s|\\sand\\s|\\sthen\\s|,\\s*(?:
  * { route, confidence, intent, answers, ms }. apps: Mac app names, so "WhatsApp'ı aç" opens the app when
  * there is one. siteIn: core/router.js's site finder.
  */
-export function classify(command, { previous = '', apps = [], siteIn = () => null } = {}) {
+/**
+ * A sentence that names a video, a film, a page or a tab is about that, not about Spotify or the Music app ("videoyu
+ * oynat", "pause the video"): the brain presses its play button (core/router.js uses this for Jev's answer too).
+ */
+export const namesVideo = text => /(?<![\p{L}])(?:video\p{L}*|film\p{L}*|movie\p{L}*|clip\p{L}*|klip\p{L}*|dizi\p{L}*|bölüm\p{L}*|episode\p{L}*|youtube\p{L}*|netflix|twitch|izle\p{L}*|watch\p{L}*|sekme\p{L}*|tab|tabs|sayfa\p{L}*|page|oyun\p{L}*|game)(?![\p{L}])/iu.test(String(text || ''));
+
+export function classify(command, { previous = '', apps = [], siteIn = () => null, siteKey = () => null } = {}) {
   const c = lower(command).trim();
   const done = (route, answers = {}, intent = 'do_now') => ({ route, confidence: route === 'needs_brain' ? 0.9 : 0.9, intent, answers: { ...answers, intent: { choice: intent, confidence: 0.9 }, route: { choice: route, confidence: 0.9 } }, ms: 0, local: true });
 
@@ -397,6 +413,8 @@ export function classify(command, { previous = '', apps = [], siteIn = () => nul
   if (has(c, '(?:sonraki|önceki|bir sonraki|bir önceki) şarkı\\p{L}*|şarkıyı (?:geç|atla|değiştir)|next (?:song|track)|previous (?:song|track)|skip (?:this )?(?:song|track)|şarkıyı başa sar')) {
     return done('music', { music_action: { choice: has(c, 'önceki|previous|başa') ? 'previous_track' : 'next_track' } });
   }
+  // "videoyu oynat", "pause the video": not Spotify, not the Music app
+  if (namesVideo(c) && has(c, 'çal|çalar mısın|çalsana|oynat|durdur|duraklat|başlat|devam ettir|play|pause|resume|stop') && !has(c, 'müzi\\p{L}*|şarkı\\p{L}*|spotify|music|song')) return done('needs_brain');
   if (has(c, 'müziği (?:durdur|başlat|devam ettir|duraklat|aç)|şarkıyı (?:durdur|duraklat|devam ettir)|(?:pause|resume|play|stop) the music|pause|resume|play music|müzik çal|müziği çal')) {
     return done('music', { music_action: { choice: 'play_pause' } });
   }
@@ -422,7 +440,12 @@ export function classify(command, { previous = '', apps = [], siteIn = () => nul
     // Only the name of an app (or a site) and the verb: "Chrome'da yeni sekme aç" is more than opening Chrome.
     const rest = words(command).filter(w => !COMMAND_WORDS.has(w) && !FILLER.has(w));
     const app = rest.length && rest.length <= 3 && (!apps.length || apps.some(a => covers(words(a), rest)));
-    if (!quits && !has(c, 'uygulama\\p{L}*|program\\p{L}*|app') && siteIn(command) && !app) return done('web_open');
+    if (!quits && !has(c, 'uygulama\\p{L}*|program\\p{L}*|app') && siteIn(command) && !app) {
+      // a site and something else said ("youtube'da lofi aç"): more than opening the site
+      const key = fold(siteKey(command) || siteIn(command)).split(' ');
+      const left = rest.filter(w => !key.includes(w) && !/^(?:yeni|new|sekme\p{L}*|tab|pencere\p{L}*|window|tarayici\p{L}*|browser|internet|web|site\p{L}*|sayfa\p{L}*|git|gir|goto|com|www)$/u.test(w));
+      return done(left.length ? 'needs_brain' : 'web_open');
+    }
     if (app) return done(quits ? 'app_quit' : 'app_open');
     return done('needs_brain');
   }
@@ -487,8 +510,8 @@ export function guardPage({ url = '', title = '', text = '' }, chunks, mark) {
     ? chunks.map((c, i) => (flagged[i] ? mark : c)).join('\n') + (text.length > covered ? `\n${text.slice(covered)}` : '')
     : text;
   const head = `${url}\n${title}\n${String(text).slice(0, 1500)}`;
-  const login = (LOGIN.test(head) && SECRET_FIELD.test(head)) || /\/(?:login|signin|sign-in|auth|accounts)\b/i.test(url);
-  const needsUserP = CAPTCHA.test(head) || CODE.test(head) || login ? 0.8 : 0.05;
+  const login = (testWords(LOGIN, head) && testWords(SECRET_FIELD, head)) || /\/(?:login|signin|sign-in|auth|accounts)\b/i.test(url);
+  const needsUserP = testWords(CAPTCHA, head) || testWords(CODE, head) || login ? 0.8 : 0.05;
   return { text: safeText, flagged: flagged.filter(Boolean).length, needsUser: needsUserP >= 0.5, needsUserP, ms: 0, local: true };
 }
 

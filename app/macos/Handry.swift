@@ -194,11 +194,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
     let modeFiles = ModeFiles()   // presets ("Mod"): the switches kept in files (Presets.swift)
     var voicePhrases: Set<Int> = []   // voice phrases meant for Handry, still being answered (the island works)
     var silentMenuItems: [NSMenuItem] = []
+    var showOnlyMenuItems: [NSMenuItem] = []
     let noAsk = NoAsk()   // "Sormadan Yap": ~/.jevis/no-ask.json, never kept across launches (NoAsk.swift)
     var noAskItems: [NSMenuItem] = []
     let voiceTalk = VoiceTalk(base: URL_BASE)
     var voiceModeOn = false
     let pointer = HandryPointer()   // Handry's own pointer while it uses the mouse (Cursor.swift)
+    let userTouch = UserTouch()     // "Ben dokununca dur": the user's own mouse and keys end Handry's input (Touch.swift)
+    var yieldItems: [NSMenuItem] = []
     let screenWatch = ScreenWatch()   // "Ekranı İzle": the setting in ~/.jevis/watch.json (Watch.swift)
     var talkDefaults: [String: Any] = [:]   // the bar's brain / model / fast-path choice
     var partialSentAt = Date.distantPast
@@ -235,6 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         pen?.onFinish = { [weak self] _ in self?.askAboutDrawing() }
         watchActivity()
         pointer.start()
+        userTouch.start()
         // a preset asked for by voice or typing (core/presets.js)
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             guard let self, let preset = self.modeFiles.takeRequest() else { return }
@@ -263,6 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         // nothing listens once the app is gone (it comes back on at the next launch: UserDefaults keeps the choice)
         if voiceModeOn { writeVoiceModeFile(false) }
         pointer.stop()   // the system cursor is never left hidden
+        userTouch.stop()
         noAsk.set(false)
         server?.terminate()
     }
@@ -316,6 +321,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: APP_NAME)
         appMenu.addItem(item(L("\(APP_NAME) Hakkında", "About \(APP_NAME)"), #selector(showAbout)))
+        appMenu.addItem(item(L("Güncellemeleri Denetle…", "Check for Updates…"), #selector(checkForUpdates)))
         if !LINKEDIN_URL.isEmpty { appMenu.addItem(item(L("purplefox'u LinkedIn'de Takip Et", "Follow purplefox on LinkedIn"), #selector(openLinkedIn))) }
         appMenu.addItem(.separator())
         appMenu.addItem(modeMenuItem())
@@ -326,7 +332,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         appMenu.addItem(wakeItem())
         appMenu.addItem(voiceItem())
         appMenu.addItem(noAskItem())
-        appMenu.addItem(detailsMenuItem([voiceBarItem(), silentItem()]))
+        appMenu.addItem(detailsMenuItem([voiceBarItem(), silentItem(), showOnlyItem()]))
         appMenu.addItem(.separator())
         appMenu.addItem(item(L("Rehber", "Guide"), #selector(openGuide)))
         appMenu.addItem(item(L("İzinler…", "Permissions…"), #selector(checkPermissions)))
@@ -395,7 +401,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         menu.addItem(item(L("⛔ Acil Durdur   ⌥Esc", "⛔ Emergency Stop   ⌥Esc"), #selector(emergencyStop)))
         menu.addItem(.separator())
         // the single switches the modes set, and the look
-        menu.addItem(detailsMenuItem([voiceBarItem(), silentItem(), watchMenuItem(), cursorMenuItem(), .separator(), islandMenuItem(), foxMenuItem()]))
+        menu.addItem(detailsMenuItem([voiceBarItem(), silentItem(), showOnlyItem(), watchMenuItem(), cursorMenuItem(), .separator(), islandMenuItem(), foxMenuItem()]))
         menu.addItem(.separator())
         menu.addItem(item(L("Tarayıcıda Aç", "Open in Browser"), #selector(openInBrowser)))
         menu.addItem(item(L("Rehber", "Guide"), #selector(openGuide)))
@@ -406,6 +412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         menu.addItem(.separator())
         if !LINKEDIN_URL.isEmpty { menu.addItem(item(L("purplefox'u LinkedIn'de Takip Et", "Follow purplefox on LinkedIn"), #selector(openLinkedIn))) }
         menu.addItem(item(L("\(APP_NAME) Hakkında", "About \(APP_NAME)"), #selector(showAbout)))
+        menu.addItem(item(L("Güncellemeleri Denetle…", "Check for Updates…"), #selector(checkForUpdates)))
         menu.addItem(item(L("\(APP_ABL) Çık", "Quit \(APP_NAME)"), #selector(quit)))
         statusItem.menu = menu
     }
@@ -574,7 +581,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         let root = NSMenuItem(title: L("Ayrıntılı ayarlar", "Detailed settings"), action: nil, keyEquivalent: "")
         let menu = NSMenu()
         menu.delegate = self
-        items.forEach { menu.addItem($0) }
+        var all = items
+        all.insert(yieldItem(), at: min(3, all.count)) // "Ben dokununca dur" sits after the first three switches, in both menus
+        all.forEach { menu.addItem($0) }
         root.submenu = menu
         return root
     }
@@ -745,7 +754,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         // 🎙 while voice mode listens: the user always sees when they are being listened to
         // 👁 while the screen is watched (watch.json, also written by the server)
         let watch = screenWatch.refresh()
-        let mark = (statusItem.button?.image == nil ? "🦊" : "") + (voiceModeOn ? " 🎙" : "") + (watch.on ? " 👁" : "") + (noAsk.isOn ? " ⚡" : "")
+        let mark = (statusItem.button?.image == nil ? "🦊" : "") + (voiceModeOn ? " 🎙" : "") + (watch.on ? " 👁" : "") + (showOnlyModeOn ? " 👆" : "") + (noAsk.isOn ? " ⚡" : "")
         var title = mark
         if let end = jobs.compactMap({ $0.firingEnd }).min() {
             title = "\(mark) ⏻ \(max(0, Int(((end - now) / 1000).rounded(.up)))) \(L("sn", "s"))"
@@ -762,6 +771,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
                 ?? L(" · Ekranı izliyor: oto", " · Watching the screen: auto")
         }
         tip += " · " + modeLabel()
+        if showOnlyModeOn { tip += L(" · Sadece göster açık: gösteriyor, kendisi bir şey yapmıyor", " · Show Only is on: it shows, it does nothing itself") }
         if noAsk.isOn { tip += L(" · Sormadan yap açık: riskli işlerde sormuyor", " · Don't Ask is on: no questions before risky actions") }
         statusItem.button?.toolTip = tip
     }
@@ -778,6 +788,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         for entry in menu.items where entry.tag == 916 { entry.state = entry.representedObject as? String == pointer.mode ? .on : .off }
         // silent.json can also have been written by the server ("sessiz mod aç")
         for entry in menu.items where entry.tag == 918 { entry.state = silentModeOn ? .on : .off }
+        // show-only.json can also have been written by the server ("sadece göster")
+        for entry in menu.items where entry.tag == 926 { entry.state = showOnlyModeOn ? .on : .off }
+        for entry in menu.items where entry.tag == 927 { entry.state = userTouch.isEnabled ? .on : .off } // the file can be changed by hand or by config
         for entry in menu.items where entry.tag == 921 { entry.state = noAsk.isOn ? .on : .off }
         // the mode, worked out from the real switches each time
         if menu.items.contains(where: { $0.tag == 923 }) {
@@ -1279,6 +1292,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         silentMenuItems.forEach { $0.state = on ? .on : .off }
     }
 
+    // MARK: Show-only mode (Handry explains and draws, does nothing to the computer; core/show-only.js, guard/show-only.js)
+
+    /// ~/.jevis/show-only.json says on (the server writes it too: "sadece göster", so it is read each time).
+    var showOnlyModeOn: Bool { modeFiles.showOnly }
+
+    func showOnlyItem() -> NSMenuItem {
+        let i = item(L("Sadece Göster (yapma, göster)", "Show Only (show, don't do)"), #selector(toggleShowOnlyMode))
+        i.image = NSImage(systemSymbolName: "hand.point.up.left", accessibilityDescription: L("Sadece Göster", "Show Only"))
+        i.state = showOnlyModeOn ? .on : .off
+        i.tag = 926 // menuNeedsUpdate sets its check from the file
+        showOnlyMenuItems.append(i)
+        return i
+    }
+
+    @objc func toggleShowOnlyMode() { setShowOnlyMode(!showOnlyModeOn) }
+
+    func setShowOnlyMode(_ on: Bool) {
+        modeFiles.writeShowOnly(on)
+        showOnlyMenuItems.forEach { $0.state = on ? .on : .off }
+        updateStatusTitle()
+    }
+
+    // MARK: Stop when I touch it (Touch.swift, core/yield.js)
+
+    /// On by default: the user's own mouse or keyboard ends what Handry is typing, dragging or clicking, and says so.
+    func yieldItem() -> NSMenuItem {
+        let i = item(L("Ben dokununca dur", "Stop when I touch it"), #selector(toggleYield))
+        i.image = NSImage(systemSymbolName: "hand.raised", accessibilityDescription: L("Ben dokununca dur", "Stop when I touch it"))
+        i.toolTip = L("Handry fareyi ya da klavyeyi kullanırken sen dokunursan hemen durur. Ne yazdığına ya da nereye bastığına bakılmaz, sadece \"dokundun\" bilinir.",
+                      "If you touch the mouse or keyboard while Handry is using them, it stops at once. What you type or where you click is never looked at; only that you touched is known.")
+        i.state = userTouch.isEnabled ? .on : .off
+        i.tag = 927
+        yieldItems.append(i)
+        return i
+    }
+
+    @objc func toggleYield() {
+        let on = !userTouch.isEnabled
+        userTouch.setEnabled(on)
+        yieldItems.forEach { $0.state = on ? .on : .off }
+    }
+
     /// Don't Ask: no questions before risky actions. Off by default and at every launch.
     func noAskItem() -> NSMenuItem {
         let i = item(L("Sormadan Yap (riskli işlerde sorma)", "Don't Ask (no questions before risky actions)"), #selector(toggleNoAsk))
@@ -1611,6 +1666,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         NSApp.orderFrontStandardAboutPanel(options: [.applicationName: APP_NAME, .credits: credits])
     }
 
+    /// "Check for Updates…": opens the window; the page asks the server to look (core/update.js, signed latest.json)
+    /// and says the result in Settings › Updates. Nothing is downloaded.
+    @objc func checkForUpdates() {
+        showWindow()
+        webView.evaluateJavaScript("window.handryUpdates && window.handryUpdates.check()")
+    }
+
     @objc func openLinkedIn() {
         if let url = URL(string: LINKEDIN_URL) { NSWorkspace.shared.open(url) }
     }
@@ -1824,10 +1886,14 @@ struct JEVISApp {
         if let i = args.firstIndex(of: "--test-track"), i + 1 < args.count { PinBoard.runTest(dir: args[i + 1]) }
         // Handry --test-watch <dir>: writes and reads watch.json in <dir> (Watch.swift), prints one JSON line.
         if let i = args.firstIndex(of: "--test-watch"), i + 1 < args.count { ScreenWatch.runTest(dir: args[i + 1]) }
+        // Handry --test-yield <dir>: the touch detector on made-up events, the mark read back from real (unposted) CGEvents, and the yield files (Touch.swift).
+        if let i = args.firstIndex(of: "--test-yield"), i + 1 < args.count { UserTouch.runTest(dir: args[i + 1]) }
         // Handry --test-noask <dir>: writes and deletes no-ask.json in <dir> (NoAsk.swift), prints one JSON line.
         if let i = args.firstIndex(of: "--test-noask"), i + 1 < args.count { NoAsk.runTest(dir: args[i + 1]) }
         // Handry --test-presets <dir>: the presets' switches written and read back in <dir>, and the matcher (Presets.swift).
         if let i = args.firstIndex(of: "--test-presets"), i + 1 < args.count { ModeFiles.runTest(dir: args[i + 1]) }
+        // Handry --test-showonly <dir>: show-only mode written and read back in <dir> (Presets.swift ModeFiles).
+        if let i = args.firstIndex(of: "--test-showonly"), i + 1 < args.count { ModeFiles.runShowOnlyTest(dir: args[i + 1]) }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate

@@ -15,6 +15,7 @@ import { stepsFromRun, slug, LEARNED_DIR } from './recipes.js';
 import { actionsOfRun } from '../guard/log.js';
 import { spans } from './spans.js';
 import { T } from './i18n.js';
+import { testWords } from './riskwords.js';
 
 const MAX_STEPS = 25;
 const MAX_CANDIDATES = 8;
@@ -73,7 +74,7 @@ const APPROVED = /Kullanıcı onayladı|The user (?:approved|allowed it)/;
 
 /** Why a finished run must not be learned by itself, or null. */
 export function notLearnable(runId, command) {
-  if (RISKY_WORDS.test(String(command))) return T('komut para, gönderme, silme ya da yayınlama içeriyor', 'the command pays, sends, deletes or publishes');
+  if (testWords(RISKY_WORDS, command)) return T('komut para, gönderme, silme ya da yayınlama içeriyor', 'the command pays, sends, deletes or publishes');
   for (const e of actionsOfRun(runId)) {
     if (SECRET_TOOLS.has(e.tool)) return T('işte şifre ya da kod var', 'the task used a password or a code');
     // writing a hand/eye rule is the brain's work about what is on the screen; the rule itself runs without it

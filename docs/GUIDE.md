@@ -12,6 +12,16 @@ Handry is an assistant that uses your Mac for you. You type or say what you want
 
 That's it. No Xcode, no Homebrew, no terminal.
 
+**Or with one line.** If you like Terminal, this does the same without the drag and without the "Open Anyway" step:
+
+```
+curl -fsSL https://handry.purpfox.studio/install.sh | sh
+```
+
+It downloads the newest Handry over HTTPS, checks the size and checksum, mounts the image read-only and checks the app inside (that it is Handry, that its signature is intact and that it is signed by Handry's maker), copies it into Applications (or `~/Applications` when Applications isn't writable for you; no `sudo`), and only then replaces an old copy. It removes the macOS quarantine flag from that one app (and tells you), then opens it. It never quits a running Handry: it asks you to quit it and run the line again. You can [read the script](https://handry.purpfox.studio/install.sh) first. When it fails, the old Handry stays as it was. (The script says its important lines in Turkish too on a Mac set to Turkish.)
+
+**Updates.** Once a day Handry looks whether a newer version is out and, if so, shows one quiet line in the bar and in the main window: what is new in a sentence, a **Download page** button and **Later** (it stays away for a week). Nothing is downloaded or installed by itself: install the new version by the one line above or by the drag as before. The check fetches two small files from handry.purpfox.studio (the newest version number and its signature) with no version, ID or cookie, and the answer is checked against a key built into Handry, so a forged answer is ignored. Turn the daily look off in **Settings › Updates**; **Menu › Check for Updates…** looks at once. A copy run from source looks only when asked.
+
 To use it from the Claude app or Claude Code too, see [Use it from Claude](#use-it-from-claude-mcp).
 
 > If macOS says the developer can't be verified: System Settings › Privacy & Security › **Open Anyway** at the bottom. This only appears on trial builds that Apple hasn't notarized.
@@ -127,8 +137,9 @@ These work without Claude, right away (also without Jev).
 | Folders, files, projects | `open my Downloads folder`, `open the jev project`, `open Marketing in VS Code` |
 | Settings | `open the Bluetooth settings`, `open the Wi-Fi settings` |
 | Claude Code | `open a Claude session` (a new, empty Claude tab in VS Code; you can name the project), `show the Claude sessions`, `tell Claude in jev: run the tests`, `tell Claude: go on` |
-| Instead of the keyboard | `copy`, `paste`, `cut`, `undo`, `redo`, `select all`, `save`, `press enter`, `escape`, `press tab`, `down arrow`, `delete the last word` (in the front app) |
-| Scrolling | `scroll down`, `scroll up a little`, `scroll down a lot`, `go to the bottom`, `go to the top`, `scroll the left list down`, `scroll the right panel up` |
+| Instead of the keyboard | `copy`, `paste`, `cut`, `undo`, `undo twice`, `redo`, `select all`, `save`, `open spotlight`, `press enter`, `escape`, `press tab`, `down arrow`, `delete the last word` (in the front app) |
+| Scrolling | `scroll down`, `scroll up a little`, `scroll down a lot`, `go to the bottom`, `go to the top`, `scroll the left list down`, `scroll the right panel up`, `page down`, `page up`, `half a page down`, `scroll down a page`. A page is about 85 % of the front window's height (800 pixels when the window isn't known). When a scroll moved nothing the bar says "Scrolled, but nothing moved (it may be at the end)" (not spoken). |
+| Zoom | `zoom in`, `zoom out`, `zoom in a bit`, `zoom out a lot`, `zoom in 3 times`, `actual size`, `reset zoom`, `make the text bigger` (⌘= ⌘- ⌘0; `once more`, `a bit more` and `keep zooming in until I say stop` work; where the app in front has its own zoom commands, such as DaVinci Resolve, those run). `make the cursor bigger` is the cursor, `maximize the window` the window; vague ones like `make it bigger` go to Claude |
 | Presets | `switch to hands-free mode`, `switch to everyday mode`, `switch to quiet work mode`, `switch to game mode` |
 | Directions and games | `right`, `swipe left`, `right right down`, `go up`. If the app in front is a game, slides, a photo viewer or a video editor (or the page title says 2048, game, slides…), the arrow key is pressed; otherwise the page scrolls. `game mode on` makes every direction an arrow key in any app (`game mode off`). In voice mode, after one direction you can keep saying `right`, `down`, `once more` without "Handry" for 30 seconds; the result is not spoken. |
 | Again | `once more`, `again`, `two more times`: the last plain command (volume, brightness, scrolling, a direction, a key, a desktop, a song) again. Sending, typing and pressing buttons are never repeated. |
@@ -138,15 +149,16 @@ These work without Claude, right away (also without Jev).
 | A bit more | `a bit more`, `more`, `10 more`, `less`, `a lot more`: goes on with the volume or brightness change just made; after scrolling, `more` or `3 more` scrolls again. After a set level such as `full volume` the direction isn't known, so it does nothing and asks. |
 | Watching the screen | `watch the screen`, `stop watching`, `look 60 times a minute`, `watch rate auto` |
 | Silent mode | `turn on silent mode`, `answer out loud` |
+| Show only | `show only`, `show me, don't do it`, `turn off show only mode`, `you can do it now` |
 | Handry's pointer | `make the cursor bigger`, `make the cursor even bigger`, `make the cursor smaller`, `normal cursor` |
 | Memory | `remember that meetings are on Tuesday`, `what do you remember`, `forget: meetings` (see Memory) |
 | What is open | `which apps are open` |
 | Desktops | `switch to the next desktop`, `go to desktop 2` |
-| Windows and tabs | `open a new tab`, `close this tab`, `reload`, `full screen`, `snap left`, `close the window` (the front one), `close all windows` (every window of the front app) |
+| Windows and tabs | `open a new tab`, `close this tab`, `reload`, `go back`, `go forward`, `reopen closed tab`, `full screen`, `snap left`, `close the window` (the front one), `close all windows` (every window of the front app). `reload`, `go back`, `go forward`, `new tab` and tab switching are done at once only in an app where the key means that (browsers; in Finder back, forward and new tab; in Terminal new tab); in Mail, where ⌘R is Reply, or when the app in front isn't known, the sentence goes to Claude. Name the app (`open a new tab in Chrome`) and that app is checked instead |
 | In your own browser | `open the 2048 game in Chrome`, `open Trendyol in Safari` (in the browser you name: a Google search or the site itself; a YouTube search only when you want to watch or listen) |
-| Typing | `type: meeting notes` (where the cursor is in the front app; it doesn't press Enter) |
+| Typing | `type: meeting notes` (where the cursor is in the front app; it doesn't press Enter). Text after a colon or in quotes is typed as it is; `type reply to Anna and send it` (no colon, no quotes) reads like a job, so it goes to Claude |
 | Pressing | `click Save`, `press Export` (in the front app; risky buttons are still asked) |
-| Sites and search | `open YouTube`, `go to github.com`, `search Google for Mac shortcuts` |
+| Sites and search | `open YouTube`, `go to github.com`, `search Google for Mac shortcuts`. A dotted name is a site only when it is a real web address (`github.com`, `claude.ai`, `example.com.tr`); `open report.pdf` and `open main.py` look for a file (endings that are both a domain and a file ending, such as `.py`, `.sh`, `.md`, `.zip`, `.app`, count as files; say `open the main.py site` for the site). A file that isn't found never opens a site: the sentence goes to Claude |
 | Notes | `note: buy milk` |
 | Calendar | `what's on my calendar today` |
 | System | `turn on dark mode`, `lock the screen` |
@@ -254,6 +266,22 @@ For questions like `where is the dark mode setting` or `how do I log out of this
 **The answer on the screen, next to what you asked about:** for questions like `what is this`, `what does that button do`, `what does it say here`, it writes the answer in a dark box beside that thing (a thin line runs from the box to it). It goes when you click or type; a longer answer stays longer.
 
 **Silent mode:** with Menu › **Silent Mode (answers on screen)**, or `turn on silent mode`, Handry doesn't speak: everything it would say is written in a box at the top of the screen, under the notch. `answer out loud` makes it speak again. (`mute` is something else: it turns the Mac's sound off.)
+
+### Stop when I touch it: if you take the mouse or keyboard, Handry lets go
+
+While Handry is really using the mouse or the keyboard (typing, dragging, clicking, a "keep going until I say stop" loop) and you touch the mouse or the keyboard, it stops at once and says so: the text it was typing is cut off, held keys and the mouse button are let go, and it tells you "you used the mouse, so I stopped". Menu › Detailed settings › **Stop when I touch it** turns it off (on by default). A small bump doesn't count: moving the mouse less than 12 pixels doesn't stop anything; a click, a scroll, more movement or a key press does. ⌥Esc is the emergency stop and is handled on its own; typing or clicking in Handry's own windows and its confirmation card doesn't count (typing a command into Handry's bar stops nothing).
+
+Nothing stays locked afterwards: before Handry's AI does its next mouse or keyboard job it waits until you have been still for 1.5 seconds (at most 10), then goes on with a note, "the user used the mouse, look at the screen again"; if you keep using it, it does nothing and briefly says "I stopped while you were using it". Your own commands ("turn the volume down", "copy") are never held back, and reading, looking and screenshots don't wait either. Listening happens only while Handry is using input; what you type, which key you press or where you click is never kept, only that you touched and when. No extra permission is needed; without the app's Accessibility permission the feature is quietly off (`node cli.js doctor` says so).
+
+### Show-only mode: Handry shows, you do
+
+To learn how to do something yourself, or to keep Handry's hands off your computer: say `show only` or `show me, don't do it` (or Menu › Detailed settings › **Show Only**). While it is on, 👆 shows in the menu bar. Handry looks, reads, draws on the screen, waits and asks, but presses, types, scrolls, opens, closes, sends, moves, deletes, plays, schedules and changes no settings. This is in code, not in the prompt: every Handry tool and the fast path check the rule first, and a tool that isn't on the list (a new one) is refused too.
+
+If you ask for something like `open Safari`, it shows how in **small steps**: one at a time, the current step marked on the screen with its number (e.g. "1. Click the Safari icon in the Dock"), then it watches the screen and waits until you've done it, then shows the next one; at the end it says in one short sentence that it's finished. When the next place doesn't exist yet (a window that will open, a menu) it draws only the step in front of you. When everything is already on the screen it may show several numbered steps at once.
+
+Still working while it is on: reading ("which apps are open", "what's playing", calendar and reminders lists, searching memory), Handry's own modes (silent mode, watch the screen, pointer, game mode), stopping and hushing, and cancelling. Not working: changing the volume or brightness, opening an app, pressing keys, replaying recipes, app profiles ("cut", "stop"), instant words, triggers, the "until I say stop" loop, scheduled power actions and commands, and the watcher's click, key and photo. A job that is already running stops at its next action when the mode is switched on.
+
+To leave: `you can do it now`, `turn off show only mode`. The mode survives a restart (like silent mode).
 
 ### Labels that stay and follow
 
@@ -408,6 +436,7 @@ If Handry isn't in `/Applications` (it may be in the Applications folder in your
 - **"Always on this site":** You can choose this for a button that keeps being flagged. Money, orders, deleting and anything that goes out to other people (send, publish, share, invite) are never remembered.
 - **AI or rules judge the risk,** so they can miss something. Watch the screen on important tasks; `⌥ Esc` always stops it.
 - **Text on a page isn't a command.** Text on a site that tries to direct the assistant is hidden.
+- **A brake for stuck jobs.** If the model keeps repeating a click, a key or a wait and nothing on the screen changes, Handry tells it after the third time to stop and look again, refuses the same action the fourth time, and after the sixth stops the job and tells you in one short line what it got stuck on. Scrolling, arrow keys, games, volume, music, files and your own spoken commands are never braked. `⌥ Esc` still stops everything at once. Settings: `brake` in the config; `JEVIS_BRAKE=off` switches it off for one run.
 - **Everything is logged:** who did what, the result, and whether you were asked. See it under **Activity** in the main window. Passwords never go in the log.
 
 ## Settings
@@ -415,7 +444,7 @@ If Handry isn't in `/Applications` (it may be in the Applications folder in your
 | Where | What |
 |---|---|
 | Menu › Mode | Ready-made settings in one choice: **Everyday** (listens only when called), **Hands-free** (always listening, watches the screen, spoken answers), **Quiet Work** (the same, answers written on screen), **Game** (always listening, written answers, directions press arrow keys). Change a switch by hand and it reads "Custom". No mode ever turns on Don't Ask. |
-| Menu › Detailed settings | The single switches: Show the bar in voice mode, Silent Mode, Watch the Screen, Handry Pointer, Island at the Notch, the hand |
+| Menu › Detailed settings | The single switches: Show the bar in voice mode, Silent Mode, Show Only, Stop when I touch it, Watch the Screen, Handry Pointer, Island at the Notch, the hand |
 | Menu › Pen | Draw on the screen and ask (`⌥ ⇧ P`) |
 | Menu › Voice Mode (Always Listening) | Listens all the time; 🎙 in the menu bar while it is on |
 | Menu › Permissions | All macOS permissions in one window |
@@ -425,6 +454,8 @@ If Handry isn't in `/Applications` (it may be in the Applications folder in your
 | Menu › Island at the Notch | Always, only while working, or never |
 | Menu › Handry Pointer | Off, while Handry uses the mouse, or always; size |
 | Menu › Silent Mode | Handry writes its answers on the screen instead of speaking |
+| Menu › Show Only | Handry doesn't touch your computer; it shows how with numbered steps; 👆 in the menu bar while it is on |
+| Menu › Stop when I touch it | If you touch the mouse or keyboard while Handry is using them, it stops at once (on by default) |
 | Menu › Watch the Screen | On / off, Auto or 180…1 looks a minute |
 | Menu › Don't Ask | No questions before risky actions (warns each time, resets when Handry quits) |
 | Settings › Usage | Today (and this hour and this week when they differ): the tokens the models freshly read and wrote, by model; how many answers and jobs; re-reads from cache are listed apart; in the terminal `node cli.js usage` |
@@ -438,6 +469,8 @@ If Handry isn't in `/Applications` (it may be in the Applications folder in your
 | Settings › Status | Whether Jev, Claude, Chrome and whisper are ready |
 | Settings › Voice | The Mac's voice or a Gemini voice (your own Google AI key); see below |
 | Settings › Jev | Save, remove and test your Jev (TypeSafe) key; a new key works at once |
+| Settings › Updates | Look for a new version once a day (on by default); **Check now** |
+| Menu › Check for Updates… | Looks at once and says the result in Settings › Updates |
 
 ### A Gemini voice (optional)
 
@@ -507,6 +540,8 @@ Press `⌥ Esc` to stop it. File changes can be taken back with `undo that`. The
 **Does it cost money?** Handry is free. Bigger tasks need a Claude subscription.
 
 **Where does my data go?** Logs, settings and what it learned stay on your Mac in `~/.jevis`. For bigger tasks the request and what it reads from pages go to Claude. If you use a Jev key, page details also go to Jev for picking buttons.
+
+**Does Handry download things by itself?** No. Once a day it looks at two small files (the newest version number and its signature) and, if there is a newer one, only tells you; downloading and installing is your decision. Turn it off in Settings › Updates.
 
 **What is Jev?** A small model that decides quickly: which of these 300 buttons is "Save", is this click risky? Without a key Handry makes the same calls with words and rules, and asks a little more often.
 

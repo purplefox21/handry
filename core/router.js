@@ -28,6 +28,7 @@ import { cursorSetting, setCursor } from './cursor.js';
 import { silentOn, setSilent } from './silent.js';
 import { watchSetting, setWatch } from './watch.js';
 import { sightMode, setSightMode } from './sight.js';
+import { direct } from '../guard/direct.js';
 import { requestPreset, presetLabel } from './presets.js';
 import { claudeSessions } from '../hands/claude-sessions.js';
 import { T } from './i18n.js';
@@ -35,6 +36,10 @@ import { startLoop, stopLoop, startLine } from './loop.js';
 import { addTrigger, listTriggers, removeTriggers, refusedPhrase, triggerFailed, MAX_TRIGGERS, MAX_WORDS } from './triggers.js';
 import { isStopped } from '../guard/stop.js';
 import * as profiles from './profiles.js';
+import { showOnlyOn, setShowOnly } from './show-only.js';
+import { routeVerdict } from '../guard/show-only.js';
+import { siteAddressIn, addressIn } from './webaddress.js';
+import { keyFits, keyNeedsApp } from './appkeys.js';
 
 const ROUTE = {
   type: 'choice',
@@ -142,12 +147,18 @@ const sites = () => ({
 });
 
 function siteIn(command) {
-  const domain = command.match(/\b[a-z0-9-]+(\.[a-z0-9-]+)+\b/i)?.[0];
+  // a dotted word is a site only when it is one ("github.com"); "rapor.pdf" and "main.py" are files (core/webaddress.js)
+  const domain = siteAddressIn(command);
   if (domain) return domain;
+  if (addressIn(command)?.kind === 'file') return null;
+  const key = siteKey(command);
+  return key ? sites()[key] : null;
+}
+
+/** The well-known site's name said in a command ("youtube", "google drive"), longest first; null when none is said. */
+function siteKey(command) {
   const lower = [command.toLocaleLowerCase('tr'), command.toLowerCase()];
-  const known = sites();
-  const key = Object.keys(known).sort((a, b) => b.length - a.length).find(k => lower.some(l => l.includes(k)));
-  return key ? known[key] : null;
+  return Object.keys(sites()).sort((a, b) => b.length - a.length).find(k => lower.some(l => l.includes(k))) || null;
 }
 
 // "Google'da 'mac mini fiyatları' ara" → "mac mini fiyatları"; "look up lofi music on YouTube" → "lofi music"
@@ -237,7 +248,8 @@ const front = () => (fakes?.frontmost ? fakes.frontmost() : frontmost());
 async function noteFrontFor(command) {
   // (a test's own server, JEVIS_HOME set, never asks the real Mac unless JEVIS_PROFILES=on; JEVIS_PROFILES=off: never)
   if (!fakes && (process.env.JEVIS_PROFILES === 'off' || (process.env.JEVIS_HOME && process.env.JEVIS_PROFILES !== 'on'))) return;
-  if (profiles.frontFresh(300) || !profiles.mayBeProfile(command)) return;
+  // (an app's profile commands, and the keys that mean something only in some apps: "yenile", "geri git", "yeni sekme", zoom)
+  if (profiles.frontFresh(300) || !(profiles.mayBeProfile(command) || quick.needsFront(command))) return;
   const f = await Promise.race([front().catch(() => null), sleep(250).then(() => null)]);
   profiles.noteFront(f);
 }
@@ -281,16 +293,19 @@ export async function classify(command, learned = listLearned(), { previous = ''
   // sureOnly (the pilot takes what the sure rules don't settle): no Jev, no loose reading
   if (sureOnly) return { route: 'needs_brain', confidence: 0, intent: 'do_now', answers: {}, ms: 0, local: true, sureOnly: true };
   // Without Jev the rules decide (core/nojev.js); learned tasks need Jev to match, so they wait.
-  if (jev.jevOff()) return local.classify(command, { previous, apps: installedApps(), siteIn });
+  if (jev.jevOff()) return local.classify(command, { previous, apps: installedApps(), siteIn, siteKey });
   const question = learnedQuestion(learned);
   const { answers, ms } = await jev.ask({ command, previous }, { route: ROUTE, intent: INTENT, ...DETAILS, ...(question ? { learned: question } : {}) });
-  return { route: answers.route?.choice || 'needs_brain', confidence: answers.route?.confidence ?? 0, intent: answers.intent?.choice || 'do_now', answers, ms };
+  let route = answers.route?.choice || 'needs_brain';
+  // "videoyu oynat", "pause the video" are about the video, not Spotify or the Music app: the brain presses its button
+  if ((route === 'spotify_play' || route === 'music') && local.namesVideo(command)) route = 'needs_brain';
+  return { route, confidence: answers.route?.confidence ?? 0, intent: answers.intent?.choice || 'do_now', answers, ms };
 }
 
 /** The sure rules' decision (mending a misheard short sentence first when they don't know it), or null. */
 export function sureDecision(command) {
   const decide = text => {
-    const q = quick.quickStep(text, { siteIn, front: profiles.knownFront() });
+    const q = quick.quickStep(text, { siteIn, siteKey, front: profiles.knownFront() });
     return q && { route: q.route, confidence: 1, intent: 'do_now', answers: {}, args: q.args, ms: 0, local: true, certain: true };
   };
   const sure = decide(command);
@@ -391,6 +406,12 @@ async function frontIs(app) {
   return false;
 }
 
+// What a scroll's own result says when the window did not change (hands/desktop.js changeLines): there was nothing more
+// to scroll to, or the wheel did nothing here.
+const NO_CHANGE_LINE = /Pencerede hiçbir şey değişmedi|Nothing changed in the window/;
+const nothingMoved = text => NO_CHANGE_LINE.test(String(text || ''));
+const NOTHING_MOVED = () => T('Kaydırıldı ama bir şey oynamadı (sonuna gelmiş olabilir)', 'Scrolled, but nothing moved (it may be at the end)');
+
 const amountText = a => (a.level !== undefined ? `%${a.level}` : `${a.delta > 0 ? '+' : ''}${a.delta}`);
 
 /**
@@ -400,6 +421,9 @@ const amountText = a => (a.level !== undefined ? `%${a.level}` : `${a.delta > 0 
  */
 async function runRoute(route, decision, command, onEvent, ctx = {}) {
   const { answers = {}, args = {} } = decision;
+  // "sadece göster" modu: bilgisayara bir şey yapan hiçbir rota çalışmaz (guard/show-only.js); not beyne / kullanıcıya gider
+  const shown = routeVerdict(route, args);
+  if (!shown.ok) return { text: null, note: shown.note };
   switch (route) {
     case 'volume': {
       // the amount the words say wins over Jev's guess ("sonuna kadar kıs" is 0, not a step down)
@@ -469,6 +493,12 @@ async function runRoute(route, decision, command, onEvent, ctx = {}) {
       const action = args.keys || args.arrange ? args : quick.windowAction(answers.window_how?.choice);
       if (!action) return null;
       const app = action.app || ctx.app;
+      // "yenile" is ⌘R, which is Reply in Mail: only where the key means that (core/appkeys.js); the front app is asked
+      // here, now, because what the sentence before it opened may have changed it; elsewhere the brain does it
+      if (keyNeedsApp(action.keys)) {
+        const f = app ? null : await front().catch(() => null);
+        if (!keyFits(action.keys, app ? { app } : profiles.effectiveFront(f))) return { note: T('Bu tuş bu uygulamada başka bir işe yarıyor; ekrana bakıp Claude yapsın.', 'That key does something else in this app; Claude will look at the screen and do it.') };
+      }
       if (action.arrange) {
         const inFront = app || (await front().catch(() => null))?.app;
         if (!inFront) return null;
@@ -560,9 +590,21 @@ async function runRoute(route, decision, command, onEvent, ctx = {}) {
       // the very top or bottom: the keys every app knows; otherwise the wheel over the front window
       if (args.end) await step(onEvent, 'desktop_key', { keys: args.direction === 'down' ? 'cmd+down' : 'cmd+up' });
       // side: one part of the window ("sol taraftaki listeyi aşağı kaydır"): the wheel at 20% / 80% of its width
-      else await step(onEvent, 'desktop_scroll', { direction: args.direction, pixels: args.pixels || 600, ...(args.side ? { side: args.side } : {}) });
+      let scrolled = '';
+      if (!args.end) {
+        // "bir sayfa aşağı": about 85 % of the front window's height when the window is known, else the fixed pixels
+        let pixels = args.pixels || 600;
+        if (args.page) {
+          const height = (await front().catch(() => null))?.bounds?.Height;
+          if (height > 0) pixels = Math.min(3000, Math.max(200, Math.round(height * args.page)));
+        }
+        scrolled = await step(onEvent, 'desktop_scroll', { direction: args.direction, pixels, ...(args.side ? { side: args.side } : {}) });
+      }
       const where = { down: T('aşağı', 'down'), up: T('yukarı', 'up'), left: T('sola', 'left'), right: T('sağa', 'right') }[args.direction];
       const part = args.side ? T(args.side === 'left' ? 'sol taraf ' : 'sağ taraf ', args.side === 'left' ? 'left side ' : 'right side ') : '';
+      // the result of the scroll already said "nothing changed in the window" (it is read only where the tool reads the window
+      // after an action): the user is told, on the bar, not aloud, and nothing is read again for it
+      if (!args.end && nothingMoved(scrolled)) return { text: `${NOTHING_MOVED()}.`, app: ctx.app };
       return { text: args.end ? T(`En ${args.direction === 'down' ? 'alta' : 'üste'} gidildi.`, `Went to the ${args.direction === 'down' ? 'bottom' : 'top'}.`) : T(`Kaydırıldı: ${part}${where}.`, `Scrolled ${part}${where}.`), app: ctx.app };
     }
     case 'apps_list': {
@@ -622,8 +664,10 @@ async function runRoute(route, decision, command, onEvent, ctx = {}) {
         }
         return { text: T(`Basıldı: ${moves.map(m => arrow[m]).join(' ')}`, `Pressed ${moves.map(m => arrow[m]).join(' ')}`), app: ctx.app };
       }
-      for (const m of moves) await step(onEvent, 'desktop_scroll', { direction: m, pixels: 600 });
+      const results = [];
+      for (const m of moves) results.push(await step(onEvent, 'desktop_scroll', { direction: m, pixels: 600 }));
       const where = { down: T('aşağı', 'down'), up: T('yukarı', 'up'), left: T('sola', 'left'), right: T('sağa', 'right') };
+      if (results.every(nothingMoved)) return { text: `${NOTHING_MOVED()}.`, app: ctx.app };
       return { text: T(`Kaydırıldı: ${moves.map(m => where[m]).join(', ')}.`, `Scrolled ${moves.map(m => where[m]).join(', ')}.`), app: ctx.app };
     }
     case 'arrow_mode': {
@@ -658,7 +702,7 @@ async function runRoute(route, decision, command, onEvent, ctx = {}) {
         if (out?.text) lastDone = { route: last.route, decision, command: last.command };
         return out;
       }
-      if (last && (last.route === 'scroll' || last.route === 'direction') && !args.dir) {
+      if (last && (last.route === 'scroll' || last.route === 'direction' || (last.route === 'window_action' && /^cmd\+(?:plus|minus)$/.test(String(last.decision?.args?.keys)))) && !args.dir) {
         const times = Math.min(20, Math.max(1, args.n || 1));
         let out = null;
         for (let i = 0; i < times; i++) {
@@ -731,6 +775,15 @@ async function runRoute(route, decision, command, onEvent, ctx = {}) {
       const gone = removeTriggers(args.phrase || null);
       if (!gone.length) return { answer: true, text: args.phrase && before ? T(`"${args.phrase}" diye bir tetikleyici yok.`, `There is no "${args.phrase}" trigger.`) : T('Tetikleyici yok.', 'There are no triggers.') };
       return { text: T(`Silindi: ${gone.map(t => `"${t.said}"`).join(', ')}.`, `Removed: ${gone.map(t => `"${t.said}"`).join(', ')}.`) };
+    }
+    case 'show_only': {
+      // "sadece göster" modu: Handry gösterir, kendisi bir şey yapmaz (core/show-only.js, guard/show-only.js)
+      const was = showOnlyOn();
+      // "tamam artık sen yap" / "you can do it now" mean this only while the mode is on; otherwise it is just talk
+      if (args.on === false && args.soft && !was) return null;
+      setShowOnly(Boolean(args.on));
+      if (args.on) return { text: was ? T('Sadece göster modu zaten açık.', 'Show-only mode is already on.') : T('Sadece göster modu açık: nasıl yapılacağını göstereceğim, kendim bir şey yapmayacağım.', "Show-only mode is on: I'll show you how, I won't do anything myself.") };
+      return { text: was ? T('Sadece göster modu kapandı, yine ben yaparım.', "Show-only mode is off, I'll do things myself again.") : T('Sadece göster modu zaten kapalı.', 'Show-only mode is already off.') };
     }
     case 'silent': {
       // silent mode: answers written on the screen instead of spoken (core/silent.js, voice/silent-speaker.js)
@@ -828,7 +881,12 @@ function lastStep(last) {
  * decision: classify()'s answer or planCommand()'s plan (or a promise of either), asked already next to the
  * talker (core/talk.js), so Jev isn't asked twice.
  */
-export async function tryFast(command, onEvent, { previous = '', decision: given = null } = {}) {
+export function tryFast(command, onEvent, opts = {}) {
+  // the user's own words read by the rules: the keys and text they ask for are not asked about again (guard/direct.js)
+  return direct(() => tryFastBody(command, onEvent, opts));
+}
+
+async function tryFastBody(command, onEvent, { previous = '', decision: given = null } = {}) {
   // "sonra" between two steps is "then", not "later": each step is read on its own; a timer or a power command
   // inside a sentence of several steps is the brain's
   // a new command of any kind ends "dur diyene kadar …" (core/loop.js)
@@ -842,6 +900,11 @@ export async function tryFast(command, onEvent, { previous = '', decision: given
   if (parsed?.type === 'brain') {
     onEvent({ type: 'route', route: 'needs_brain', confidence: 100, ms: 0 });
     return { handled: false };
+  }
+  // "sadece göster" modu: a task for later and "şimdi kapat / uyut" act on the Mac; listing and cancelling stay
+  if (parsed && showOnlyOn() && !['list', 'cancel', 'negated'].includes(parsed.type)) {
+    onEvent({ type: 'route', route: 'needs_brain', why: 'show_only', confidence: 100, ms: 0 });
+    return { handled: false, note: routeVerdict('timer').note };
   }
   if (parsed && parsed.type !== 'now') {
     // "bilgisayarı kapatma" with nothing waiting is talk, not a command.

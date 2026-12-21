@@ -1,6 +1,6 @@
 {
   "name": "handry",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "type": "module",
   "description": "Handry: a Mac assistant that uses your apps and Chrome for you, with Claude as the brain and TypeSafe Jev for fast decisions.",

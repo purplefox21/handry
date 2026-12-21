@@ -458,6 +458,10 @@ kbd {
 .voice-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .voice-key-saved { font-size: 12.5px; color: var(--ok); }
 .jev-state { font-size: 12.5px; margin: 4px 0 0; }
+/* The update notice: one quiet line under the top bar */
+.update-banner { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 10px; padding: 6px 14px; font-size: 12.5px; color: var(--text-2); background: var(--surface-2, transparent); border-bottom: var(--hair) solid var(--border-strong); }
+.update-banner[hidden] { display: none; }
+.update-banner .btn { padding: 3px 10px; }
 .voice-row a.btn { text-decoration: none; }
 
 .status-list { list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }

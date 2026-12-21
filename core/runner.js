@@ -14,6 +14,7 @@ import * as marks from '../hands/marks.js';
 import { APP_NAME } from './brand.js';
 import { T } from './i18n.js';
 import { screenSense, screenBlock } from './screen.js';
+import { showOnlyOn, showOnlyLine } from '../guard/show-only.js';
 
 // Brains get the local date and time with each message ("yarın 9'da" needs
 // it). It rides in the message, not the system prompt, so prompt caching holds.
@@ -288,6 +289,7 @@ export async function runCommand({ text, command = '', brainId = config().brain.
     let asked = (drawing ? `${text}\n\n${T('[Kullanıcı ekranda bir yer çizdi/işaretledi ve bunu onun hakkında soruyor: önce screen_marks çağır.]', '[The user drew on / marked something on the screen and asks this about it: call screen_marks first.]')}`
       : text) + (note ? `\n\n${note}` : '');
     if (seen) asked += `\n\n${seen}`;
+    if (showOnlyOn()) asked += `\n\n${showOnlyLine()}`; // "sadece göster" modu (guard/show-only.js)
     // one brain run in the chat's own session for that model, told what happened without it and what is on screen now
     const runBrain = async ({ message, model: m, onEvent: ev = emit, signal: sig = signal }) => {
       const usedModel = brain.id === 'claude-code' ? (m || config().brain.providers['claude-code']?.model) : undefined;

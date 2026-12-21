@@ -28,6 +28,7 @@ import { sessionReport } from '../hands/files.js';
 import { power } from '../hands/power.js';
 import { alertUser, resolveAlert, sendIMessage } from '../guard/notify.js';
 import { stopRequestedSince } from '../guard/stop.js';
+import { timerActs } from '../guard/show-only.js';
 import { APP_NAME } from './brand.js';
 import { T, lang } from './i18n.js';
 
@@ -466,6 +467,12 @@ async function fire(job) {
   firing.add(job.id);
   try {
     const reason = reasonOf(job);
+    // "sadece göster" modu: a task that would act on the Mac (power, a command) is not done, and is not kept for later either
+    if (timerActs(job.action)) {
+      alertUser(T(`Sadece göster modu açık, o yüzden yapmadım: ${describe(job)}`, `Show-only mode is on, so I didn't do: ${describe(job)}`), { title: timerTitle(), speak: false });
+      removeJob(job.id);
+      return;
+    }
     if (OFF.has(job.action) && job.countdown > 0) {
       const started = Date.now();
       const restart = job.action === 'restart';
@@ -473,7 +480,7 @@ async function fire(job) {
       updateJob(job.id, { firing: started });
       while (Date.now() - started < job.countdown * 1000) {
         await sleep(500);
-        if (!listJobs().some(j => j.id === job.id) || stopRequestedSince(started)) {
+        if (!listJobs().some(j => j.id === job.id) || stopRequestedSince(started) || timerActs(job.action)) {
           resolveAlert(alertId);
           removeJob(job.id);
           alertUser(restart ? T('Yeniden başlatma iptal edildi.', 'Restart cancelled.') : T('Kapatma iptal edildi.', 'Shutdown cancelled.'), { title: timerTitle(), speak: false });

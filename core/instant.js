@@ -10,6 +10,7 @@
 // utterance is a profile command of the app in front (step(): core/talk.js's editing window and "dur" rule). The checks against Handry's own voice, the loop and the job are
 // core/talk.js's (talk.instant). Setting voice.instant (handry.config.json), JEVIS_INSTANT=off. No words are logged.
 import { config } from './config.js';
+import { showOnlyOn } from './show-only.js';
 
 /** Instant words on? voice.instant (default true); JEVIS_INSTANT=off / on for one run. */
 export function instantEnabled() {
@@ -143,6 +144,8 @@ export function createInstant({ frontApp = () => null, voiceMode = () => false, 
   /** The list for the app in front now ({ app, words, reason }); empty unless on, voice mode on, no card open. */
   async function current() {
     if (!enabled()) return { app: '', words: [], reason: 'off' };
+    // "sadece göster" modu: an app's commands press keys; no instant words at all (guard/show-only.js)
+    if (showOnlyOn()) return { app: '', words: [], reason: 'show_only' };
     if (!voiceMode()) return { app: '', words: [], reason: 'voice_off' };
     if (dialogOpen()) return { app: '', words: [], reason: 'dialog' };
     if (now() - cache.at > cacheMs) {
@@ -166,7 +169,7 @@ export function createInstant({ frontApp = () => null, voiceMode = () => false, 
      * in front is the cached one (≤ cacheMs), asked for when older. Not tied to voice mode (typed "dur" too).
      */
     async step(text) {
-      if (!enabled()) return null;
+      if (!enabled() || showOnlyOn()) return null;
       const mod = await profiles().catch(() => null);
       if (!mod || typeof mod.profileCommand !== 'function') return null;
       try { if (mod.mayBeProfile && !mod.mayBeProfile(text)) return null; } catch { return null; }
@@ -208,6 +211,7 @@ export function createInstant({ frontApp = () => null, voiceMode = () => false, 
      * front: the keys go to the app behind it. → { ok, text }.
      */
     async run(entry, { backMs, onEvent = () => {} } = {}) {
+      if (showOnlyOn()) return { ok: false, reason: 'show_only' };
       const mod = await profiles().catch(() => null);
       if (!mod || typeof mod.runProfileCommand !== 'function') return { ok: false, reason: 'no_profiles' };
       const f = await frontNow({ fresh: true });

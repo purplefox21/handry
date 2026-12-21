@@ -2,11 +2,13 @@
 // "Ben dur diyene kadar devam et" ("keep going until I say stop"): one plain command (a scroll, a
 // direction, an arrow key, the volume…) done again on a beat, in the server process, until it is stopped. One loop
 // at a time. It stops on "dur" / "sus" / "yeter" / "stop" however it was heard (core/talk.js), on a new command,
-// on the emergency stop, when a beat fails, when the app in front changes, after 5 minutes or after 500 beats.
+// on the emergency stop, when the user touches the real mouse or keyboard (core/yield.js), when a beat fails, when the app in
+// front changes, after 5 minutes or after 500 beats.
 // Each beat runs the remembered step through the same tools (core/router.js runRoute).
 import { isStopped } from '../guard/stop.js';
 import { T } from './i18n.js';
 import { setActivity } from './activity.js';
+import { touchedSince } from './yield.js';
 
 /** The line a started loop answers with (the bar shows it whole). */
 export const startLine = () => T('Başladım; durdurmak için "dur" de.', 'Started; say "stop" to stop.');
@@ -61,6 +63,7 @@ export function startLoop({ run, everyMs = 600, delayMs = 0, beats = 0, app = un
     me.timer = null;
     if (current !== me) return;
     if (stopped()) return end(me, 'stop_flag');
+    if (touchedSince(me.startedAt)) return end(me, 'user_took_over');
     if (me.beats >= maxBeats) return end(me, 'max_beats');
     if (clock.now() - me.startedAt >= maxMs) return end(me, 'max_time');
     if (front) {
@@ -73,9 +76,9 @@ export function startLoop({ run, everyMs = 600, delayMs = 0, beats = 0, app = un
       }
     }
     let out;
-    try { out = await run(); } catch (err) { return end(me, 'failed', { message: String(err?.message || err).split('\n')[0] }); }
+    try { out = await run(); } catch (err) { return end(me, err?.code === 'USER_TOOK_OVER' || touchedSince(me.startedAt) ? 'user_took_over' : 'failed', { message: String(err?.message || err).split('\n')[0] }); }
     if (current !== me) return;
-    if (!out?.text) return end(me, 'failed', { message: out?.note || '' });
+    if (!out?.text) return end(me, touchedSince(me.startedAt) ? 'user_took_over' : 'failed', { message: out?.note || '' });
     me.beats++;
     if (me.beats >= maxBeats) return end(me, 'max_beats');
     me.timer = clock.setTimeout(beat, me.everyMs);

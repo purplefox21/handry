@@ -21,12 +21,15 @@ import { T } from './i18n.js';
 import { APP, APP_NAME } from './brand.js';
 import { clearStop } from '../guard/stop.js';
 import { setActivity } from './activity.js';
+import { testWords } from './riskwords.js';
+import { firstActing, guarded, showOnlyLine, routeVerdict } from '../guard/show-only.js';
 
 const MAX = 3;
 const Q = '["“”]';
 const quoted = `${Q}(.+)${Q}`;
 const KEY = /^(?:(?:cmd|command|ctrl|control|alt|option|opt|shift|fn)\+)*(?:[a-z0-9]|f\d{1,2}|return|enter|escape|esc|tab|space|delete|backspace|forwarddelete|up|down|left|right|home|end|pageup|pagedown|[[\];',./`=-])$/;
 // what the talker must never do on its own (the prompt says so too): sending, paying, deleting, publishing…
+// (tested with testWords: SİL, GÖNDER, look-alike letters and invisible characters count; core/riskwords.js)
 const RISKY = /(?<![\p{L}])(?:gönder|yolla|sil|öde|satın|yayınla|paylaş|onayla|teslim|send|delete|remove|pay|buy|purchase|order|publish|post|share|submit|confirm|checkout)/iu;
 const unq = s => String(s).trim();
 // a note box holds about this much (hands/overlay.js › NOTE_MAX)
@@ -36,7 +39,7 @@ const NOTE_MAX = 400;
 function parseLine(line) {
   const l = String(line).trim().replace(/^[-•*]\s*/, '');
   let m;
-  if ((m = l.match(new RegExp(`^click\\s+${quoted}$`, 'iu')))) return RISKY.test(m[1]) ? null : { op: 'click', target: unq(m[1]) };
+  if ((m = l.match(new RegExp(`^click\\s+${quoted}$`, 'iu')))) return testWords(RISKY, m[1]) ? null : { op: 'click', target: unq(m[1]) };
   if ((m = l.match(new RegExp(`^type\\s+${Q}(.*)${Q}\\s+into\\s+${quoted}$`, 'iu')))) return m[1] ? { op: 'type', text: m[1], target: unq(m[2]) } : null;
   if ((m = l.match(new RegExp(`^type\\s+${quoted}$`, 'iu')))) return { op: 'type', text: m[1] };
   if ((m = l.match(/^key\s+(\S+)(?:\s+x\s*(\d{1,2}))?$/i))) {
@@ -45,7 +48,7 @@ function parseLine(line) {
     return KEY.test(keys) && times >= 1 && times <= 10 ? { op: 'key', keys, times } : null;
   }
   if ((m = l.match(/^scroll\s+(down|up|left|right)(?:\s+(\d{1,5}))?$/i))) return { op: 'scroll', direction: m[1].toLowerCase(), pixels: m[2] ? Math.min(5000, Number(m[2])) : null };
-  if ((m = l.match(new RegExp(`^menu\\s+${quoted}$`, 'iu')))) return RISKY.test(m[1]) ? null : { op: 'menu', path: unq(m[1]).replace(/\s*(?:>|›|→)\s*/g, ' > ') };
+  if ((m = l.match(new RegExp(`^menu\\s+${quoted}$`, 'iu')))) return testWords(RISKY, m[1]) ? null : { op: 'menu', path: unq(m[1]).replace(/\s*(?:>|›|→)\s*/g, ' > ') };
   if ((m = l.match(new RegExp(`^open\\s+${quoted}$`, 'iu')))) return { op: 'open', app: unq(m[1]) };
   // showing harms nothing: the risky words don't apply to show / note ("Sil nerede?" → a circle on Sil)
   if ((m = l.match(new RegExp(`^show\\s+${quoted}$`, 'iu')))) return unq(m[1]) ? { op: 'show', target: unq(m[1]) } : null;
@@ -132,6 +135,16 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
  */
 export async function runActs(actions, { callTool, onEvent = () => {}, inChrome = async () => false, signal } = {}) {
   const done = [];
+  // "sadece göster" modu (guard/show-only.js): only show / note may run; a line that acts stops the whole reply before
+  // anything is done, and the worker goes on from a note that says the mode is on
+  const acting = firstActing(actions);
+  if (acting) {
+    const error = routeVerdict('act').note;
+    const rest = actions.map(actLine).join(' · ');
+    return { ok: false, failed: acting, done, rest, error, brainNote: `${showOnlyLine()} ${T(`[${APP.genitive} hızlı beyni şunu yapmaya çalıştı: ${rest}]`, `[${APP_NAME}'s fast brain tried: ${rest}]`)}`,
+      note: T('Sadece göster modu açık: hızlı beyin bir şey yapmadı, Claude gösteriyor.', 'Show-only mode is on: the fast brain did nothing, Claude shows it.') };
+  }
+  callTool = guarded(callTool);
   let chrome = false;
   try { chrome = Boolean(await inChrome()); } catch {}
   for (let i = 0; i < actions.length; i++) {
