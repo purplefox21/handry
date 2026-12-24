@@ -196,6 +196,14 @@ try {
     return { ok: out.kind === 'pilot' && !r.speaker.said.length && /^Yaptım: desktop_click\(Mağaza\)/.test(end?.text || '') && /^Yaptım/.test(r.records[0]?.answer || ''), note: `söz "${said(r)}" · çubuk "${end?.text}" · kayıt "${r.records[0]?.answer}"` };
   });
 
+  await check('Arkada çalış açılınca açık oturum da duyar: her mesajda satır; kapalıyken yok', async () => {
+    const ask = async mode => {
+      process.env.JEVIS_BACKGROUND = mode;
+      try { const r = rig({ scripts: [{ steps: [{ say: 'Olur.' }] }] }); await r.say('Handry bu dosyanın adını rapor yap ve sakla lütfen'); return r.pilot.calls[0] || ''; } finally { delete process.env.JEVIS_BACKGROUND; }
+    };
+    const on = await ask('on'), off = await ask('off');
+    return { ok: /\[Arkada çalış açık:/.test(on) && off.length > 0 && !/Arkada çalış/.test(off), note: clip(on.match(/\[Arkada[^\]]*\]/)?.[0]) };
+  });
   await check('Soğuk adsız söz: kapıcı (konuşan) IGNORE derse pilot hiç sorulmuyor', async () => {
     const r = rig({ replies: ['IGNORE'], scripts: [{ steps: [{ say: 'Olmamalı.' }] }] });
     const out = await r.say('akşam ne yesek ya bilmiyorum', { open: true, confidence: 0.9 });
@@ -294,6 +302,27 @@ try {
     s.talk.stopped();
     const second = await b;
     return { ok: d.kind === 'cancel' && r.pilot.interrupts === 1 && first.kind === 'cancel' && s.pilot.interrupts >= 1 && second.kind === 'cancel' && !said(r) && !said(s) && r.locks.join() === 'true,false', note: `dur ${d.kind}/${first.kind} · stop ${second.kind} · kilit ${r.locks}` };
+  });
+
+  await check('Acil durdurmadan sonraki yeni söz araçları açar; hazırlanırken basılan ⌥Esc turu başlatmaz; "vazgeç"in bayrağı iş bitince kalkar', async () => {
+    const stop = await import('../guard/stop.js');
+    const r = rig({ scripts: [{ steps: [{ tool: 'desktop_click', args: { target: 'A' } }] }] });
+    stop.requestStop('arayüz');
+    await sleep(15);
+    const before = stop.isStopped();
+    const d = await r.type('şuraya bir tıklayıver bakalım');
+    const after = stop.isStopped();
+    // pressed after the request began: it stays, nothing may start
+    const since = Date.now();
+    await sleep(5);
+    stop.requestStop('arayüz');
+    const late = stop.liftStop(since) === false && stop.isStopped();
+    stop.endCancel(); // (not a cancelled job's flag: stays)
+    const kept = stop.isStopped();
+    stop.requestStop(stop.CANCELLED);
+    stop.endCancel();
+    const lifted = !stop.isStopped();
+    return { ok: before && d.kind === 'pilot' && !after && late && kept && lifted, note: `${d.kind} · önce ${before}, sonra ${after}` };
   });
 
   await check('Pilot reddederse (hiç adım yoksa) bugünkü konuşan cevaplıyor; bir adımdan sonra reddederse kilit yine bırakılıyor', async () => {

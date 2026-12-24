@@ -1,7 +1,7 @@
 // Handry · © 2026 Berat Olekli (purplefox) · github.com/purplefox21/handry
 // Brain: Claude Code in print mode on the user's subscription. Handry tools
 // come in through MCP; only those tools are allowed.
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import { homeDir, config } from '../core/config.js';
 import { brainPrompt, findBinary, mcpConfigFile, shortName, resultText } from './common.js';
 import { MCP_NAME } from '../core/brand.js';
@@ -10,10 +10,45 @@ import { fromClaudeResult, recordEntries } from '../core/usage.js';
 import { noteSession } from '../core/chats.js';
 
 export const id = 'claude-code';
-export const label = () => T('Claude Code (abonelik)', 'Claude Code (subscription)');
+export const label = () => T('Claude (abonelik)', 'Claude (subscription)');
+
+// Installed but not signed in: every run would fail, so the sign-in is asked of `claude auth status` (~0.3 s) and
+// kept: 10 min when signed in, 5 s when not (the user may be signing in right now). Only a clear "no" counts: an
+// old CLI, an odd answer or a slow one is taken as signed in, and the run itself tells.
+const SIGNED_IN_TTL = 10 * 60_000, SIGNED_OUT_TTL = 5_000;
+let login = null; // { at, bin, ok }
+export function resetDetect() { login = null; }
+
+/** { installed, loggedIn } */
+export async function detect({ fresh = false } = {}) {
+  const bin = findBinary('claude');
+  if (!bin) return { installed: false, loggedIn: false };
+  if (fresh || !login || login.bin !== bin || Date.now() - login.at > (login.ok ? SIGNED_IN_TTL : SIGNED_OUT_TTL)) {
+    const ok = await new Promise(resolve => {
+      execFile(bin, ['auth', 'status'], { timeout: 8000 }, (err, stdout) => {
+        try { resolve(JSON.parse(stdout).loggedIn !== false); } catch { resolve(true); }
+      });
+    });
+    login = { at: Date.now(), bin, ok };
+  }
+  return { installed: true, loggedIn: login.ok };
+}
+
+/**
+ * Known to be signed out? The talker and the pilot ask before each turn, so it answers at once from the last
+ * detect() and lets an old "no" be asked again in the background (the user signs in, the next sentence works).
+ */
+export function signedOut() {
+  if (!login || login.ok) return false;
+  if (Date.now() - login.at > SIGNED_OUT_TTL) detect().catch(() => {});
+  return login.bin === findBinary('claude');
+}
 
 export async function available() {
-  return findBinary('claude') ? { ok: true } : { ok: false, reason: T('claude komutu bulunamadı', 'the claude command was not found') };
+  const d = await detect();
+  if (!d.installed) return { ok: false, reason: T('kurulu değil', 'not installed') };
+  if (!d.loggedIn) return { ok: false, reason: T('giriş yapılmamış', 'not signed in') };
+  return { ok: true };
 }
 
 /** Thinking off for this run? Effort "low" with the default ("Hızlı") model or a Haiku; not for "Güçlü" or effort medium+. */

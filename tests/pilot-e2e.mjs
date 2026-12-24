@@ -273,6 +273,7 @@ try {
       await p3.turn(msg('selam'));
       const before = starts().length;
       await p3.turn(msg('selam'));
+      for (let i = 0; i < 40 && starts().length === before; i++) await sleep(25); // (a busy Mac starts it later)
       await sleep(50);
       const s = starts().slice(before);
       const out = await p3.turn(msg('selam'));
@@ -285,7 +286,7 @@ try {
     await check('bağlam maxContextTokens\'ı geçince yeni oturum', async () => {
       resetState();
       const p4 = newPilot();
-      const out = await withEnv({ FAKE_CONTEXT: '160000' }, async () => { const before = starts().length; const o = await p4.turn(msg('selam')); await sleep(50); return { o, s: starts().slice(before) }; });
+      const out = await withEnv({ FAKE_CONTEXT: '160000' }, async () => { const before = starts().length; const o = await p4.turn(msg('selam')); for (let i = 0; i < 40 && starts().length < before + 2; i++) await sleep(25); await sleep(50); return { o, s: starts().slice(before) }; });
       const st = state();
       const next = await p4.turn(msg('selam'));
       const last = fakeLog().filter(l => l.msg).at(-1).msg;

@@ -1,9 +1,9 @@
 // Handry · © 2026 Berat Olekli (purplefox) · github.com/purplefox21/handry
 // The app's permissions window: every macOS permission it uses, one row each,
 // with a live ✅/❌ and a button that brings up macOS's own question or opens
-// the right page of System Settings. It opens by itself on the first launch
-// and whenever a needed permission is missing; the menu opens it too
-// ("İzinler…"). States are checked every second while it is open, so a row
+// the right page of System Settings. It opens by itself when a needed permission
+// is missing; the menu opens it too ("İzinler…"). On the first launch the setup page
+// (app/public/setup.html) shows the same rows, from the same model (permissionsJSON). States are checked every second while it is open, so a row
 // turns green as soon as the user allows it.
 // No check ever runs on the main thread: asking whether we may automate an app
 // blocks for over a minute when that app doesn't answer (Spotify while it starts,
@@ -78,7 +78,7 @@ func printPermissionsAndExit() -> Never {
     exit(0)
 }
 
-private func openSettings(_ pane: String) {
+func openSettings(_ pane: String) {
     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!)
 }
 
@@ -318,6 +318,16 @@ final class PermissionsModel: ObservableObject {
     }
 
     func stop() { timer?.invalidate(); timer = nil }
+}
+
+/// The up-front rows for the setup page: [{ id, title, why, needed, state, stuck }] as JSON (safe inside a script: JSONSerialization escapes it).
+func permissionsJSON(_ model: PermissionsModel) -> String {
+    let rows: [[String: Any]] = model.rows.filter { $0.group != .onDemand }.map { row in
+        ["id": row.id, "title": row.title, "why": row.why, "needed": row.needed,
+         "state": "\(model.states[row.id] ?? .waiting)", "stuck": model.stuck.contains(row.id)]
+    }
+    guard let data = try? JSONSerialization.data(withJSONObject: rows, options: [.sortedKeys]), let text = String(data: data, encoding: .utf8) else { return "[]" }
+    return text.replacingOccurrences(of: "\u{2028}", with: " ").replacingOccurrences(of: "\u{2029}", with: " ")
 }
 
 struct PermissionsView: View {

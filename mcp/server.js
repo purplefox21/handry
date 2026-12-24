@@ -5,7 +5,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { TOOLS, INSTRUCTIONS, MORE_TOOLS, callTool, moreTools } from '../core/tools.js';
+import { TOOLS, INSTRUCTIONS, backgroundNote, MORE_TOOLS, callTool, moreTools } from '../core/tools.js';
 import { lookAfterActions } from '../hands/desktop.js';
 import { jevOff } from '../core/jev.js';
 import * as brake from '../core/brake.js';
@@ -47,7 +47,7 @@ const listed = ({ name, description, inputSchema }) => ({ name, description: now
 
 const server = new Server(
   { name: MCP_NAME, version: '0.3.0', title: `${MCP_NAME} · by ${HANDLE}` },
-  { capabilities: { tools: basic ? { listChanged: true } : {} }, ...(TOOLSET ? {} : { instructions: now(INSTRUCTIONS) }) }
+  { capabilities: { tools: basic ? { listChanged: true } : {} }, ...(TOOLSET ? {} : { instructions: now(INSTRUCTIONS) + backgroundNote() }) }
 );
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({

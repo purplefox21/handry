@@ -132,6 +132,9 @@
   "yield": {
     "enabled": true
   },
+  "background": {
+    "mode": "off"
+  },
   "brake": {
     "enabled": true,
     "warnAfter": 3,
@@ -147,6 +150,7 @@
   },
   "watcher": {
     "enabled": true,
+    "mode": "saver",
     "model": "claude-haiku-4-5",
     "minGapMs": 1200,
     "everySeconds": 20,
@@ -211,6 +215,7 @@
     "maxSpokenChars": 320,
     "confirmations": false,
     "instant": true,
+    "prepare": true,
     "recordSeconds": 6
   }
 }

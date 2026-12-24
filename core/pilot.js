@@ -43,10 +43,12 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { config, homeDir } from './config.js';
 import { findBinary, pilotMcpConfigFile, resultText, shortName, toolGuide } from '../brain/common.js';
+import { signedOut } from '../brain/claude-code.js';
 import { APP_NAME, MCP_NAME } from './brand.js';
 import { T } from './i18n.js';
 import { summary as knownOnThisMac } from './computer.js';
 import { factLines } from './memory.js';
+import { fence, dataRule } from '../guard/untrusted.js';
 import { fromClaudeResult, recordEntries } from './usage.js';
 import { sightMode } from './sight.js';
 import { SHOW_ONLY_RULES } from '../guard/show-only.js';
@@ -139,6 +141,8 @@ How you reply (read line by line as you write):
 - While "[İş sürüyor …]" ("[A job is running …]") is in the message you only talk, or answer with one line: ADD: <what to add to the job>, NEW: <the task that replaces it> (also for a correction: "olmadı, …", "vazgeç, onun yerine …"), CANCEL ("dur", "iptal", "bırak"). A question about the job is answered from the job lines. Never use tools that touch the screen then: the worker is using it.
 - When the job asked the user something, their reply is the answer: WORK: <their reply, word for word>.
 
+${dataRule()}
+
 How you act:
 - At once, in as few calls as possible; independent calls can go in one message. When the target is in the [Ekranda şu an] block, act on it by that name without desktop_read. Action results already show the new state: don't read or screenshot again to check.
 - "Open / close / go to X": never ask where X is (${APP_NAME} knows this Mac's apps, folders, projects and sites: desktop_open_app, files_open, ${MCP_NAME}_do with the user's words); ask only when two different things fit. "Sen karar ver", "kendin ayarla" after your question means stop asking and do it.
@@ -176,7 +180,7 @@ ANSWER: no
 NOTE: Genelde gece çalışıyor, ekranı karanlık seviyor.
 "taş kağıt makas oynayacağız, sen izle, kazanan olunca fotoğraf çek, skoru kafamızın üstünde tut" (Photo Booth in front, Ali left, Ayşe right) → screen_draw pin "ali" text "Ali 0" follow "face" at Ali's face, the same for "ayse"; then watch_start app "Photo Booth", watch_for "taş kağıt makas: Ali solda, Ayşe sağda; ikisi aynı anda el gösterir; kazananı bul, berabere sayılmaz", then "kazanan olunca fotoğraf çek, etiketleri güncelle: ali = Ali <puanı>, ayse = Ayşe <puanı>", state "Ali 0, Ayşe 0", labels ["ali", "ayse"]; then: İzliyorum, skor başınızın üstünde.
 
-Your memory: ${APP_NAME} keeps lasting facts about the user on this Mac and every session starts with them (NOTE or memory_save adds one; memory_search looks through them and earlier chats). Never store passwords or codes.${facts.length ? `\nWhat you know about the user (use it, don't recite it):\n${facts.join('\n')}` : ''}${known ? `\nWhat ${APP_NAME} knows about this Mac (names only; what exists, not what is open now):\n${known}` : ''}
+Your memory: ${APP_NAME} keeps lasting facts about the user on this Mac and every session starts with them (NOTE or memory_save adds one; memory_search looks through them and earlier chats). Never store passwords or codes.${facts.length ? `\nWhat you know about the user (use it, don't recite it):\n${fence(facts.join('\n'), 'memory')}` : ''}${known ? `\nWhat ${APP_NAME} knows about this Mac (names only; what exists, not what is open now):\n${known}` : ''}
 
 ${toolGuide()}`;
 };
@@ -693,6 +697,7 @@ export function createPilot({ transport = scriptedTransport(), seed = () => '', 
     available() {
       if (!s().enabled) return { ok: false, reason: T('tek akıl kapalı (handry.config.json › pilot.enabled)', 'the pilot is turned off (handry.config.json › pilot.enabled)') };
       if (!transport && !claudeBin()) return { ok: false, reason: T('claude komutu bulunamadı', 'the claude command was not found') };
+      if (!transport && signedOut()) return { ok: false, reason: T('Claude\'a giriş yapılmamış', 'not signed in to Claude') };
       if (Date.now() < downUntil) return { ok: false, reason: downWhy };
       return { ok: true };
     },

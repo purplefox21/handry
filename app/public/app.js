@@ -467,7 +467,7 @@ speakToggle.addEventListener('change', () => { state.speak = speakToggle.checked
 function syncBrain() {
   const claude = state.brain === 'claude-code';
   $('modelSwitch').classList.toggle('disabled', !claude);
-  $('modelSwitch').title = claude ? '' : T('Model seçimi sadece Claude Code beyninde', 'The model can only be picked with the Claude Code brain');
+  $('modelSwitch').title = claude ? '' : T('Model seçimi sadece Claude ile', 'The model can only be picked with Claude');
 }
 
 $('brainSelect').addEventListener('change', e => {
@@ -501,7 +501,7 @@ async function loadBrains() {
 async function loadStatus() {
   const s = await (await api('/api/status')).json();
   const rows = [
-    [s.jev, T('Jev (karar modeli)', 'Jev (decision model)'), T("yok; Jev'siz çalışıyor (anahtar: Ayarlar › Jev)", 'none; working without it (key: Settings › Jev)')],
+    [s.jev, T('Jev (karar modeli)', 'Jev (decision model)'), T("yok; Jev'siz çalışıyor (anahtar: Ayarlar › Gelişmiş › Jev)", 'none; working without it (key: Settings › Advanced › Jev)')],
     [s.claude, T('Claude Code (aboneliğin)', 'Claude Code (your subscription)'), T('claude komutu bulunamadı', 'the claude command was not found')],
     [s.chrome, `${APP_NAME} Chrome`, T('Chrome bulunamadı', 'Chrome was not found')],
     [s.voice, T('Ses tanıma (whisper)', 'Speech recognition (whisper)'), T('kurulu değil', 'not installed')]
@@ -583,7 +583,7 @@ $('copySnippetBtn').addEventListener('click', async () => {
   note.hidden = false;
 });
 
-// Settings › Voice (voice/gemini.js): the Mac's voice or Gemini with the user's own Google AI key. The key goes
+// Settings › Sound (voice/gemini.js): the Mac's voice or Gemini with the user's own Google AI key. The key goes
 // to the server once (Keychain) and never comes back: only "saved ••••1234".
 const voiceSwitch = $('voiceEngineSwitch');
 
@@ -596,6 +596,7 @@ function voiceNote(text) {
 function showVoice(v) {
   if (!v || v.error) return voiceNote(v?.error);
   setChecked(voiceSwitch, 'engine', v.engine);
+  $('geminiBox').hidden = $('geminiPrivacy').hidden = v.engine !== 'gemini'; // (the key and its choices only matter then)
   $('voiceVoiceSelect').replaceChildren(...v.voices.map(x => { const o = el('option', null, x.label); o.value = x.name; o.selected = x.name === v.voice; return o; }));
   $('voiceModelSelect').replaceChildren(...v.models.map(m => { const o = el('option', null, m); o.value = m; o.selected = m === v.model; return o; }));
   $('voiceKeySaved').textContent = v.key ? T(`Kayıtlı ${v.key}`, `Saved ${v.key}`) : '';
@@ -643,7 +644,7 @@ $('voiceTryBtn').addEventListener('click', async () => {
   if (r) voiceNote(r.ok ? (r.engine === 'gemini' ? T(`Gemini sesi (${(r.ms / 1000).toFixed(1)} sn).`, `Gemini voice (${(r.ms / 1000).toFixed(1)} s).`) : T('Mac sesi.', "The Mac's voice.")) : r.error);
 });
 
-// Settings › Jev (core/jev-key.js): the TypeSafe key goes to the server once (~/.jevis/.env) and never comes
+// Settings › Advanced › Jev (core/jev-key.js): the TypeSafe key goes to the server once (~/.jevis/.env) and never comes
 // back: only "••••1234". A new key works at once; Test makes one small real Jev call.
 function jevNote(text) {
   const note = $('jevNote');
@@ -694,7 +695,7 @@ $('jevTestBtn').addEventListener('click', async () => {
 });
 
 // The update notice (core/update.js): a quiet line under the top bar when a newer, signed version is out, and
-// Settings › Updates (the daily-check switch, "Check now"). Nothing is downloaded: the button opens the download page.
+// Settings › General › Updates (the daily-check switch, "Check now"). Nothing is downloaded: the button opens the download page.
 function updateNote(text) {
   const note = $('updateNote');
   note.textContent = text || '';
@@ -735,7 +736,7 @@ $('updateCheckBtn').addEventListener('click', checkUpdates);
 loadUpdate();
 setInterval(loadUpdate, 10 * 60 * 1000);
 // The app's menu "Check for Updates…" opens the window and calls this.
-window.handryUpdates = { check: () => { openDrawer('settingsDrawer'); return checkUpdates(); } };
+window.handryUpdates = { check: () => { openDrawer('settingsDrawer'); window.handrySettings?.pane('general'); return checkUpdates(); } };
 
 // Language: Türkçe, English or the Mac's own. Handry.app notices the change and
 // restarts itself with its server: the page waits until the server answers
@@ -809,7 +810,7 @@ function openDrawer(id) {
   if (id === 'logDrawer') loadLog().catch(err => toast(err.message));
   if (id === 'recipesDrawer') loadRecipes();
   if (id === 'chatsDrawer') loadChats().catch(err => toast(err.message));
-  if (id === 'settingsDrawer') { loadStatus().catch(() => {}); loadUsage().catch(() => {}); loadConnections().catch(() => {}); loadLanguage().catch(() => {}); loadVoice().catch(() => {}); loadJev().catch(() => {}); }
+  if (id === 'settingsDrawer') { showSetup(); loadStatus().catch(() => {}); loadUsage().catch(() => {}); loadConnections().catch(() => {}); loadLanguage().catch(() => {}); loadVoice().catch(() => {}); loadJev().catch(() => {}); }
 }
 
 function closeDrawer() {
@@ -1018,7 +1019,7 @@ function recipeCard(r) {
   const top = el('div', 'recipe-top');
   if (r.learned) {
     top.append(el('span', 'recipe-name', r.pattern), el('span', 'recipe-badge', T('öğrenildi', 'learned')));
-    const uses = r.uses ? T(`${r.uses} kez Claude'suz yapıldı`, `done ${r.uses} ${r.uses === 1 ? 'time' : 'times'} without Claude`) : T('henüz tekrar kullanılmadı', 'not used again yet');
+    const uses = r.uses ? T(`${r.uses} kez yapay zekâsız yapıldı`, `done ${r.uses} ${r.uses === 1 ? 'time' : 'times'} without an AI`) : T('henüz tekrar kullanılmadı', 'not used again yet');
     card.append(top, el('div', 'recipe-desc', `${stepCount(r.steps)} · ${uses}`));
   } else {
     top.append(el('span', 'recipe-name', pretty(r.name)), el('span', 'recipe-meta', stepCount(r.steps)));
@@ -1154,68 +1155,32 @@ async function init() {
   input.focus();
 }
 
-init().catch(err => toast(T(`Yüklenemedi: ${err.message}`, `Couldn't load: ${err.message}`)));
-
-// First launch: what is still missing (Chrome, Claude), with the button that sorts it out.
-let setupTimer = null;
+// The first launch opens the setup page by itself (the app); here a card reminds of it while no AI is connected.
 async function showSetup() {
   const box = $('setup');
-  if (!box) return;
   let state;
   try { state = await (await api('/api/setup')).json(); } catch { return; }
-  clearTimeout(setupTimer);
-  const rows = [];
-  if (!state.chrome) rows.push({ title: T('Google Chrome gerekiyor', 'Google Chrome is needed'), text: T('Web işleri onunla yapılıyor. Kurunca bu satır kaybolur.', 'Web tasks run in it. This row goes away once it is installed.'), link: 'https://www.google.com/chrome/', label: T('Chrome\'u İndir', 'Get Chrome') });
-  if (!state.claude.installed) {
-    rows.push({
-      title: T('Zor işler için Claude\'u bağla', 'Connect Claude for bigger tasks'),
-      text: state.installError ? T(`Kurulum olmadı: ${state.installError}`, `The install didn't work: ${state.installError}`) : T('Ses, müzik, uygulama açma gibi basit komutlar onsuz da çalışır. Form doldurma gibi işler için Claude aboneliği gerekir.', 'Simple commands like volume, music or opening apps work without it. Tasks like filling in forms need a Claude subscription.'),
-      action: '/api/setup/install-claude',
-      label: state.installing ? T('Kuruluyor…', 'Installing…') : T('Claude\'u Kur', 'Install Claude'),
-      busy: state.installing
-    });
-  } else if (!state.claude.loggedIn) {
-    rows.push({
-      title: T('Claude\'a giriş yap', 'Sign in to Claude'),
-      text: state.loginOpened ? T('Açılan pencere seni tarayıcıya götürür. Girişi orada yap; bu satır kendiliğinden kaybolur.', 'The window that opened takes you to your browser. Sign in there; this row goes away by itself.') : T('Claude kurulu. Giriş yapınca zor işler de açılır.', 'Claude is installed. Signing in opens up the bigger tasks.'),
-      action: '/api/setup/login-claude',
-      label: T('Giriş Yap', 'Sign In')
-    });
-  }
-  box.hidden = rows.length === 0 || state.dismissed;
-  if (box.hidden) { box.replaceChildren(); return; }
-  box.replaceChildren(...rows.map(row => {
-    const line = el('div', 'setup-row');
-    const text = el('div', 'setup-text');
-    text.append(el('b', null, row.title), el('span', null, row.text));
-    line.append(text);
-    if (row.link) {
-      const a = el('a', 'setup-action', row.label);
-      a.href = row.link;
-      a.target = '_blank';
-      a.rel = 'noopener';
-      line.append(a);
-    } else {
-      const b = el('button', 'setup-action', row.label);
-      b.disabled = Boolean(row.busy);
-      b.addEventListener('click', async () => {
-        b.disabled = true;
-        await api(row.action, { method: 'POST' }).catch(() => {});
-        showSetup();
-      });
-      line.append(b);
-    }
-    return line;
-  }));
-  const foot = el('div', 'setup-foot');
-  const guide = el('a', null, T('Rehberi aç', 'Open the guide'));
-  guide.href = '/guide';
-  guide.target = '_blank';
-  guide.rel = 'noopener';
-  const skip = el('button', 'setup-skip', T('Şimdilik geç', 'Skip for now'));
-  skip.addEventListener('click', async () => { await api('/api/setup/dismiss', { method: 'POST' }).catch(() => {}); showSetup(); });
-  foot.append(guide, skip);
-  box.append(foot);
-  setupTimer = setTimeout(showSetup, 3000); // Chrome installed, install finished, signed in: the row goes by itself
+  const now = state.ais.find(a => a.id === state.brain && a.ready) || state.ais.find(a => a.ready);
+  $('aiState').textContent = now ? T(`Bağlı: ${now.name}`, `Connected: ${now.name}`) : T('Henüz bir yapay zekâ bağlı değil. Basit komutlar yine çalışır.', 'No AI is connected yet. Simple commands still work.');
+  box.hidden = state.ready;
+  if (state.ready) return box.replaceChildren();
+  // never set up on this Mac: the app opens the setup page (it knows whether it was finished before)
+  if (!state.dismissed) window.webkit?.messageHandlers?.setup?.postMessage({ type: 'needsSetup' });
+  const row = el('div', 'setup-row');
+  const text = el('div', 'setup-text');
+  text.append(el('b', null, T('Kurulumu tamamla', 'Finish the setup')), el('span', null, T('Büyük işler için Claude, ChatGPT ya da Gemini hesabını bağla. Ses, müzik, uygulama açma gibi basit komutlar onsuz da çalışır.', 'Connect your Claude, ChatGPT or Gemini account for bigger tasks. Simple commands like volume, music or opening apps work without it.')));
+  const go = el('a', 'setup-action', T('Bağla', 'Connect'));
+  go.href = '/setup.html?step=ai';
+  row.append(text, go);
+  box.replaceChildren(row);
 }
+
+// A command picked on the setup page's last step runs here (once, and only right after it).
+function runTryCommand() {
+  const t = store.get('tryCommand', null);
+  if (!t) return;
+  store.set('tryCommand', null);
+  if (Date.now() - t.at < 60_000) send(t.text);
+}
+init().catch(err => toast(T(`Yüklenemedi: ${err.message}`, `Couldn't load: ${err.message}`))).then(runTryCommand);
 showSetup();

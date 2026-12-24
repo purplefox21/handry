@@ -13,6 +13,7 @@ import { remoteReady, startRemote } from './remote-approve.js';
 import { noAsk, keepsAsking, noteNoAsk } from './no-ask.js';
 import { hasWord, testWords } from '../core/riskwords.js';
 import { riskyWord } from '../core/nojev.js';
+import { logAction } from './log.js';
 
 // While one of these dialogs is up, the hands must not touch the screen: a
 // click could otherwise answer "Evet" itself. The mark is a file, so it holds
@@ -28,6 +29,26 @@ function unmarkDialog() {
   try { if (JSON.parse(fs.readFileSync(PENDING(), 'utf-8')).pid === process.pid) fs.rmSync(PENDING(), { force: true }); } catch {}
 }
 
+/** The card's own process id goes into the same file: the hands never list or press its window (hands/desktop.js › isCard). */
+function markCard(pid) {
+  try {
+    const mark = JSON.parse(fs.readFileSync(PENDING(), 'utf-8'));
+    if (mark.pid === process.pid && pid) fs.writeFileSync(PENDING(), JSON.stringify({ ...mark, card: pid }));
+  } catch {}
+}
+
+/** The process ids of the card windows that are open (confirming.json), for the hands to leave alone. */
+export function cardPids() {
+  try {
+    const { card, until, pid } = JSON.parse(fs.readFileSync(PENDING(), 'utf-8'));
+    return card && until > Date.now() && alive(pid) ? [card] : [];
+  } catch {
+    return [];
+  }
+}
+
+const cardLog = summary => { try { logAction({ tool: 'approval_card', args: {}, ok: false, summary, ms: 0 }); } catch {} };
+
 /** Is a confirmation or "waiting for you" dialog open right now (in any process)? */
 export function dialogOpen() {
   try {
@@ -42,7 +63,10 @@ export function dialogOpen() {
 const DIALOG_SOURCE = path.join(ROOT, 'guard', 'dialog', 'main.swift');
 const DIALOG = path.join(ROOT, 'bin', 'handry-dialog');
 let cardBroken = false;
+// Tests (a throwaway JEVIS_HOME) may name a stand-in for the card binary; the real app never has JEVIS_HOME set.
+const standIn = () => (process.env.JEVIS_HOME && process.env.JEVIS_DIALOG_BIN) || '';
 function cardHelper() {
+  if (standIn()) return fs.existsSync(standIn()) ? standIn() : null;
   if (cardBroken || process.env.JEVIS_DIALOG === 'apple') return null;
   try {
     if (PACKAGED) return fs.existsSync(DIALOG) ? DIALOG : null; // the downloaded app brings it, built
@@ -65,7 +89,10 @@ function cardHelper() {
  */
 function showDialog(kind, heading, text, seconds, buttons, done) {
   let child = null, killed = false;
-  const apple = () => {
+  // The AppleScript dialog can't tell a real click from a program's (it is pressable by accessibility): it stands in
+  // only when the card binary can't be built or started at all, never when a running card dies (that counts as "no").
+  const apple = why => {
+    cardLog(T(`AppleScript penceresine düşüldü (${why || 'kart çalışmıyor'}): gerçek tıklama denetlenemiyor.`, `fell back to the AppleScript dialog (${why || 'the card cannot run'}): a real click can't be checked.`));
     const script = [
       'on run argv',
       `set r to display dialog (item 1 of argv) with title (item 3 of argv) buttons {${buttons.map(b => `"${b}"`).join(', ')}}${kind === 'confirm' ? ` default button "${buttons[0]}"` : ''} cancel button "${buttons[0]}" with icon ${kind === 'confirm' ? 'caution' : 'note'} giving up after ((item 2 of argv) as integer)`,
@@ -76,13 +103,23 @@ function showDialog(kind, heading, text, seconds, buttons, done) {
     child = execFile('osascript', ['-e', script, text, String(seconds), heading], (err, stdout) => { if (!killed) done(err ? '' : stdout.trim()); });
   };
   const card = cardHelper();
-  if (!card) apple();
+  if (!card) apple(T('kart derlenemedi ya da yok', 'the card could not be built or is missing'));
   else {
-    child = execFile(card, [kind, heading, text, String(seconds), ...buttons], (err, stdout) => {
+    // the line the card shows when a press by another program was refused, in the language Handry speaks
+    const env = { ...process.env, HANDRY_DIALOG_REFUSED: T('Bu düğmeye fareyle ya da klavyeyle bas; başka bir program basamaz. Telefondan da onaylayabilirsin.', "Press this button with the mouse or the keyboard; another program can't. You can also approve from the phone.") };
+    child = execFile(card, [kind, heading, text, String(seconds), ...buttons], { env }, (err, stdout, stderr) => {
       if (killed) return;
-      if (err) return apple();
+      for (const line of String(stderr || '').split('\n').filter(l => /^handry-dialog: refused/.test(l)).slice(0, 5)) cardLog(line.replace(/^handry-dialog: /, ''));
+      if (err) {
+        // could not even start (or exited with a usage error): the AppleScript dialog; anything else (killed by a signal,
+        // a crash while it was up) is an answer of "no", never a weaker dialog an agent could press
+        if (typeof err.code === 'string' || err.code === 2) { if (!standIn()) cardBroken = true; return apple(T('kart başlatılamadı', 'the card could not start')); }
+        cardLog(T('kart soru açıkken kapandı; cevap "hayır" sayıldı', 'the card closed while the question was up; counted as "no"'));
+        return done('');
+      }
       done(stdout.trim());
     });
+    markCard(child.pid);
   }
   return { kill: () => { killed = true; child?.kill(); } };
 }

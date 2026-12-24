@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, HOME, PACKAGED } from './config.js';
 import { callTool } from './tools.js';
+import { asToday } from './background.js';
 import { recipeRefusal } from '../guard/show-only.js';
 import { actionsOfRun } from '../guard/log.js';
 import { T } from './i18n.js';
@@ -141,7 +142,7 @@ export async function runRecipe(name, { vars = {}, onEvent = () => {}, signal, a
       continue;
     }
     onEvent({ type: 'tool', name: step.tool, args: step.args });
-    const result = await callTool(step.tool, step.args);
+    const result = await asToday(() => callTool(step.tool, step.args)); // replayed the way it was recorded: with the app in front
     const text = result.content.filter(c => c.type === 'text').map(c => c.text).join('\n');
     onEvent({ type: 'tool_result', name: step.tool, text, isError: Boolean(result.isError) });
     if (result.isError) return { ok: false, failedAt: i, step, error: text, remaining: steps.slice(i) };

@@ -23,6 +23,7 @@ process.env.JEVIS_TALKER = 'off';
 fs.mkdirSync(process.env.JEVIS_HOME, { recursive: true });
 
 const { createScreenSense, screenLines, screenBlock, screenSense } = await import('../core/screen.js');
+const { stripMarks } = await import('../guard/untrusted.js'); // (S20-G) the block is one marked data block; the checks read the words
 const { dialogOpen } = await import('../guard/confirm.js');
 const { runCommand } = await import('../core/runner.js');
 
@@ -327,7 +328,7 @@ try {
     await m.sense.tick();
     const s = m.sense.now();
     const sentence = 'Öndeki uygulama Steam ama açık penceresi yok; ekranda masaüstü görünüyor.';
-    const block = screenBlock(s);
+    const block = stripMarks(screenBlock(s));
     const ok = s.short.startsWith(sentence) && s.short.includes('Masaüstünde: gezi, belgeler, notlar, arsiv') && s.full.split('\n')[0] === sentence
       && s.full.split('\n')[1] === 'Masaüstünde (klasörler ve son açılan dosyalar): gezi, belgeler, notlar, arsiv' && block.startsWith(`[Ekranda şu an (0,0 sn önce okundu): ${sentence}`) && m.visibles === 1;
     return { ok, note: `kısa: ${s.short}\n  blok: ${block.split('\n').slice(0, 3).join(' | ')}` };
@@ -478,7 +479,7 @@ try {
     const b = { asked: [], id: 'test', label: 'Test' };
     b.run = async ({ text }) => { b.asked.push(text); return { text: 'tamam', sessionId: 's' }; };
     await runCommand({ text: 'gezi klasörünü aç', fast: false, chat: false, source: 'bar', brainOverride: b, sense: m.sense });
-    const asked = b.asked[0] || '';
+    const asked = stripMarks(b.asked[0] || '');
     return { ok: asked.includes('[Ekranda şu an (0,5 sn önce okundu): Öndeki uygulama Steam ama açık penceresi yok; görünen: Finder — gezi'), note: asked.split('\n').slice(0, 4).join(' | ') };
   });
 
@@ -748,7 +749,7 @@ try {
     for (const source of ['bar', 'voice', 'phone', 'timer']) {
       const b = brain();
       await runCommand({ text: 'kaydet', fast: false, chat: false, source, brainOverride: b, sense: m.sense });
-      asked[source] = b.asked[0] || '';
+      asked[source] = stripMarks(b.asked[0] || '');
     }
     const bar = asked.bar;
     const ok = bar.includes('[Ekranda şu an (0,8 sn önce okundu): Notlar — "Notlar"') && bar.includes('[button] Kaydet') && bar.includes('#id değil') && !/#d\d/.test(bar) && !bar.includes('hunter2')
@@ -776,9 +777,9 @@ try {
   await check('Blok İngilizcede de adlarla; boş durumda blok yok', async () => {
     const s = { full: 'Notes — "Notes"\n[button] Save', lines: ['[button] Save'], ageMs: 1234 };
     process.env.JEVIS_LANG = 'en';
-    const en = screenBlock(s);
+    const en = stripMarks(screenBlock(s));
     process.env.JEVIS_LANG = 'tr';
-    const tr = screenBlock(s);
+    const tr = stripMarks(screenBlock(s));
     return { ok: en.startsWith('[On screen now (read 1.2 s ago): Notes') && en.includes('not #ids') && tr.startsWith('[Ekranda şu an (1,2 sn önce okundu)') && screenBlock({ full: 'X', lines: [], ageMs: 0 }) === '' && screenBlock(null) === '', note: en.split('\n')[0] };
   });
 

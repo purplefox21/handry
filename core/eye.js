@@ -65,9 +65,15 @@ export function eyeArgs({ model, system }) {
   return args;
 }
 
-/** The user content of one look: the picture, then the text (core/pilot.js › userContent's format). */
-export const lookContent = ({ text, image }) => (image?.base64
-  ? [{ type: 'image', source: { type: 'base64', media_type: image.mimeType || 'image/jpeg', data: image.base64 } }, { type: 'text', text: String(text) }]
+const block = image => ({ type: 'image', source: { type: 'base64', media_type: image.mimeType || 'image/jpeg', data: image.base64 } });
+/**
+ * The user content of one look: the picture, then the text (core/pilot.js › userContent's format). images (the
+ * watcher's fast mode): several, each after its label ("Picture 1 (2.1 s ago)").
+ */
+export const lookContent = ({ text, image, images }) => (images?.length
+  ? [...images.flatMap(i => [...(i.label ? [{ type: 'text', text: i.label }] : []), block(i)]), { type: 'text', text: String(text) }]
+  : image?.base64
+  ? [block(image), { type: 'text', text: String(text) }]
   : String(text));
 
 class EyeSession {
@@ -153,16 +159,17 @@ class EyeSession {
 
 /**
  * One eye: one look at a time. system: its prompt (a string or a function). transport (tests): async ({ text, image })
- * → { text, usage? } instead of the process. look({ text, image }, { totalMs }) → { text, ms, firstMs }; the session
- * is restarted every rotateEvery looks and started again at once so the next look finds it warm. who: the usage row.
+ * → { text, usage? } instead of the process. look({ text, image, images? }, { totalMs }) → { text, ms, firstMs }; the
+ * session is restarted every rotateEvery (a number, or a function giving one) looks and started again at once so the next look finds it warm. who: the usage row.
  */
 export function createEye({ system, transport = null, model = DEFAULT_MODEL, rotateEvery = 15, bin = null, firstAnswerSec = 20, who = 'eye', log = () => {} } = {}) {
   let session = null;
   let looks = 0;
+  const most = () => (typeof rotateEvery === 'function' ? rotateEvery() : rotateEvery);
   const claude = () => bin || findBinary('claude');
   const prompt = () => (typeof system === 'function' ? system() : String(system || ''));
   const ensure = () => {
-    if (session && !session.dead && session.looks < rotateEvery) return session;
+    if (session && !session.dead && session.looks < most()) return session;
     if (session) session.stop();
     const b = claude();
     if (!b) throw new Error(T('claude komutu bulunamadı', 'the claude command was not found'));
@@ -173,20 +180,20 @@ export function createEye({ system, transport = null, model = DEFAULT_MODEL, rot
     get looks() { return looks; },
     get sessions() { return session ? 1 : 0; },
     warm() { if (transport) return; try { ensure(); } catch (err) { log(`eye: ${err.message}`); } },
-    async look({ text, image }, { totalMs = 0 } = {}) {
+    async look({ text, image, images }, { totalMs = 0 } = {}) {
       looks++;
       if (transport) {
         const started = Date.now();
-        const r = await transport({ text, image });
+        const r = await transport({ text, image, ...(images ? { images } : {}) });
         if (r?.usage) recordEntries(who, Array.isArray(r.usage) ? r.usage : [{ model, ...r.usage }], { ms: Date.now() - started });
         return { text: String(r?.text ?? r ?? ''), ms: Date.now() - started, firstMs: null };
       }
       const s = ensure();
       try {
-        const r = await s.look(lookContent({ text, image }), { firstMs: firstAnswerSec * 1000, totalMs });
+        const r = await s.look(lookContent({ text, image, images }), { firstMs: firstAnswerSec * 1000, totalMs });
         recordEntries(who, r.usage, { ms: r.ms });
         // a long session grows with every picture: the next one starts fresh now (warm when needed)
-        if (s.looks >= rotateEvery) { s.stop(); session = null; try { ensure(); } catch {} }
+        if (s.looks >= most()) { s.stop(); session = null; try { ensure(); } catch {} }
         return r;
       } catch (err) {
         if (err.usage) recordEntries(who, err.usage, {});

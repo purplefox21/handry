@@ -29,6 +29,7 @@ import { config } from './config.js';
 import * as desktop from '../hands/desktop.js';
 import { getIndex } from './computer.js';
 import { dialogOpen as confirmOpen } from '../guard/confirm.js';
+import { fence } from '../guard/untrusted.js';
 import { captureLatest, clearLatest } from './watch.js';
 import { testWords } from './riskwords.js';
 
@@ -596,12 +597,13 @@ export function createScreenSense({
    * talk, words over Handry's voice), so the read is done before the sentence ends. Only while the sense runs;
    * the usual rules hold (one read at a time, nothing while a confirmation dialog is open, a full-screen game once
    * a minute); a slow app (its read is given up anyway) and a read under a second old are left alone.
-   * minGapMs: at most one forced read in that time. → true when a read was asked for.
+   * minGapMs: at most one forced read in that time. addressed: false for the room's talk in voice mode (it isn't the
+   * user turning to Handry: watch mode's auto rate stays as it is). → true when a read was asked for.
    */
   let refreshedAt = -Infinity;
-  function refresh({ minGapMs = 0 } = {}) {
+  function refresh({ minGapMs = 0, addressed = true } = {}) {
     try {
-      addressedAt = clock();
+      if (addressed) addressedAt = clock();
       if (!timer || !wanted() || !enabled()) return false;
       retime();
       if (clock() - refreshedAt < minGapMs) return false;
@@ -681,8 +683,8 @@ export function screenBlock(s) {
     ? `\n${s.watch.mode === 'auto' ? T(`(izleme açık: otomatik, şu an dakikada ${s.watch.perMinute})`, `(watching: auto, now ${s.watch.perMinute} a minute)`) : T(`(izleme açık: dakikada ${s.watch.perMinute})`, `(watching: ${s.watch.perMinute} a minute)`)}`
     : '';
   return T(
-    `[Ekranda şu an (${sec.replace('.', ',')} sn önce okundu): ${s.full}\nBunlar adlar, #id değil: desktop_click / desktop_type'a bu adla ver. Aradığın burada yoksa ya da ekran bundan farklıysa önce desktop_read.${w}]`,
-    `[On screen now (read ${sec} s ago): ${s.full}\nThese are names, not #ids: give desktop_click / desktop_type this name. If what you need isn't here, or the screen looks different, call desktop_read first.${w}]`
+    `[Ekranda şu an (${sec.replace('.', ',')} sn önce okundu): ${fence(s.full, 'screen')}\nBunlar adlar, #id değil: desktop_click / desktop_type'a bu adla ver. Aradığın burada yoksa ya da ekran bundan farklıysa önce desktop_read.${w}]`,
+    `[On screen now (read ${sec} s ago): ${fence(s.full, 'screen')}\nThese are names, not #ids: give desktop_click / desktop_type this name. If what you need isn't here, or the screen looks different, call desktop_read first.${w}]`
   );
 }
 
@@ -760,15 +762,16 @@ export function visualWhy(s = {}, text = '', seen = null) {
  * The picture of the front window for the pilot's message: watch mode's kept picture when it is of the same window
  * and young (reuse), otherwise one taken now the way desktop_screenshot takes it (screenshot, at most `max` px, its
  * place NOT saved: rememberShot does that when the picture is used). Never while a confirmation dialog is open;
- * gives up after timeoutMs (then null: the message goes as text). → look() → { base64, mimeType, width, height, at,
+ * gives up after timeoutMs (then null: the message goes as text). mayReuse(): false when there is no kept picture to
+ * compare (watch mode off): the front window isn't asked for it first. → look() → { base64, mimeType, width, height, at,
  * app, window, reused, mapping } | null.
  */
-export function createSight({ screenshot, reuse = () => null, frontmost, dialogOpen = () => false, timeoutMs = 900, reuseMaxAgeMs = 1500, max = 1000, now = Date.now, log = () => {} } = {}) {
+export function createSight({ screenshot, reuse = () => null, mayReuse = () => true, frontmost, dialogOpen = () => false, timeoutMs = 900, reuseMaxAgeMs = 1500, max = 1000, now = Date.now, log = () => {} } = {}) {
   return async function look() {
     try { if (dialogOpen()) return null; } catch { return null; }
     const t0 = now();
     const work = (async () => {
-      const f = frontmost ? await Promise.resolve().then(frontmost).catch(() => null) : null;
+      const f = frontmost && mayReuse() ? await Promise.resolve().then(frontmost).catch(() => null) : null;
       if (dialogOpen()) return null;
       const kept = f ? await Promise.resolve().then(() => reuse(f, { maxAgeMs: reuseMaxAgeMs })).catch(() => null) : null;
       if (kept?.base64) return { ...kept, reused: true, at: kept.at || t0 };
@@ -804,9 +807,9 @@ export function pointerLine(p) {
   const name = clip(c?.name, 60) || (testWords(SECRET, `${c?.role || ''} ${c?.subrole || ''}`) ? '' : clip(c?.value, 40));
   const role = c ? roleName(c) : '';
   if (win && name) {
-    return T(`[İmleç ${where}: ${win} › "${name}" ${ROLE_TR[role] || 'öğesinin'} üstünde]`, `[Pointer ${where}: ${win} › over the "${name}" ${role}]`);
+    return fence(T(`[İmleç ${where}: ${win} › "${name}" ${ROLE_TR[role] || 'öğesinin'} üstünde]`, `[Pointer ${where}: ${win} › over the "${name}" ${role}]`), 'pointer');
   }
-  if (win) return T(`[İmleç ${where}: ${win} penceresinin üstünde]`, `[Pointer ${where}: over ${win}]`);
+  if (win) return fence(T(`[İmleç ${where}: ${win} penceresinin üstünde]`, `[Pointer ${where}: over ${win}]`), 'pointer');
   return T(`[İmleç ${where}: masaüstünde ya da boş bir yerde]`, `[Pointer ${where}: over the desktop or an empty spot]`);
 }
 const ROLE_TR = {

@@ -7,6 +7,8 @@
 //   jevis-ax tree [--app NAME|--pid N] [--menus|--only-menus] [--no-wait | --no-wait-for PID:STARTMS,…] [--max 400] [--budget 2.5]
 //   jevis-ax ocr [--app|--pid] [--window ID] [--scale S] [--fast] [--unless-hash H] | ocr --image PNG | ocr --make-fixture PNG
 //   jevis-ax sig [--app|--pid] [--window ID] [--rect FX,FY,FW,FH] [--grid N] [--every MS --for MS] [--pause-file F]   (a window's small grey picture, in memory)
+//   jevis-ax frames --window ID [--rect FX,FY,FW,FH] [--max 512] [--photo-max 1600] [--every MS] [--for MS] [--pause-file F] [--commands]
+//            | frames --synthetic still|noise|moving|moment …   (a stream of a window's small pictures, in memory, for the watcher's fast mode; synthetic: drawn, no capture)
 //   jevis-ax menubar [--app|--pid] | owner --path P [--name N] [--policy regular|accessory] | owner [--app|--pid]
 //   jevis-ax shortcut [--char C] [--mods N] [--vkey N] [--glyph N]   (dry: a menu item's key as `tree` writes it, no app)
 //   (`tree` gives menu items their key: "shortcut": "cmd+shift+z")
@@ -23,6 +25,8 @@
 //   jevis-ax windows [--app|--pid] | raise <index> [--app|--pid] | screen | hit <x> <y>
 //   jevis-ax automation <bundleId>
 //   jevis-ax under <x> <y> [--skip NAME] | hitin <x> <y> --pid N | capture <x> <y> <w> <h> --out FILE [--without NAME]
+//   jevis-ax behind press <path> [--expect TEXT] | click <x> <y> | text <path|-> <text> | key <combo> [--focus PATH] | scroll <dy> [dx] --at x,y
+//            --pid N --window ID [--double] [--no-ax] [--no-events]   (background mode: acts on a window that is not in front; see "Behind the front window")
 //   jevis-ax near <x> <y> [--radius R] [--skip NAME] [--budget S] [--pid N] | pressat <x> <y> --pid N [--expect TEXT] [--press-only]
 //
 // Paths: "w.3.1" = child 3, then child 1 of the focused window; "m.2.0" = menu bar.
@@ -560,28 +564,42 @@ func stopReason() -> String? {
         let written = Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1e9
         if written >= helperStart.timeIntervalSince1970 - 0.05 { return "stop" }
     }
-    if userTouched() { return "user" }
+    if behindPid == nil, userTouched() { return "user" } // behind the front window the user works on undisturbed, and so does Handry
     return nil
 }
 
 /// Waits like usleep; while simulating, the pace the test asked for.
 func nap(_ us: UInt32) { usleep(simulating ? (simulatePace ?? us) : us) }
 
+/// Background mode (`behind …`): the process every event goes to. While it is set nothing reaches the global event
+/// stream, so neither the user's pointer nor their keyboard focus is touched. nil: every other command, as always.
+var behindPid: pid_t?
+var behindGate: (() -> Void)?    // what `behind` looks at between steps, besides the stop (set once its target is known)
+var simulatedBehind: [[String: Any]] = [] // simulating: the events that would have gone to that process
+
 /// Posts an event with the mark that tells the app it is Handry's, not the user's (counted instead while simulating).
 func post(_ e: CGEvent) {
     e.setIntegerValueField(.eventSourceUserData, value: HANDRY_EVENT_MARK)
+    if let pid = behindPid {
+        if simulating { simulatedBehind.append(eventFacts(e)) } else { e.postToPid(pid) }
+        return
+    }
     if simulating {
         simulatedPosts += 1
         if e.getIntegerValueField(.eventSourceUserData) == HANDRY_EVENT_MARK { simulatedMarked += 1 }
     } else { e.post(tap: .cghidEventTap) }
 }
 
+/// Where keyboard events come from. Behind the front window a source of its own: with the shared one an event starts
+/// with the modifier keys the user is holding in their own app right now.
+func keySource() -> CGEventSource? { CGEventSource(stateID: behindPid == nil ? .hidSystemState : .privateState) }
+
 let MODIFIER_NAMES: [CGKeyCode: (name: String, flag: CGEventFlags)] = [55: ("cmd", .maskCommand), 56: ("shift", .maskShift), 58: ("alt", .maskAlternate), 59: ("ctrl", .maskControl)]
 
 /// Lets go of what is held: the left button (dropped back where it went down, so a drag that is cut off drops nothing
 /// anywhere new) and the modifier keys, last pressed first.
 func releaseHeld() {
-    let src = CGEventSource(stateID: .hidSystemState)
+    let src = keySource()
     if let at = heldButtonAt {
         if let m = CGEvent(mouseEventSource: src, mouseType: .leftMouseDragged, mouseCursorPosition: at, mouseButton: .left) { post(m) }
         if let u = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: at, mouseButton: .left) { post(u) }
@@ -610,6 +628,7 @@ func stopNow(_ why: String) -> Never {
 /// Between steps of typing, dragging and gliding.
 func checkStop() {
     if let why = stopReason() { stopNow(why) }
+    behindGate?()
 }
 
 /// Is a Handry confirmation dialog open (`<Handry folder>/confirming.json` { pid, until })?
@@ -851,7 +870,7 @@ func sendKey(_ combo: String) {
     let wasActive = inputActive
     inputActive = true
     defer { inputActive = wasActive }
-    let src = CGEventSource(stateID: .hidSystemState)
+    let src = keySource()
     // The modifiers are pressed as keys too, like a hand does: some system shortcuts (moving between desktops)
     // look at which modifier keys are down, not only at the flags on the key itself.
     let modifiers: [(CGEventFlags, CGKeyCode)] = [(.maskControl, 59), (.maskAlternate, 58), (.maskShift, 56), (.maskCommand, 55)]
@@ -894,6 +913,14 @@ func cursorPosition() -> CGPoint { CGEvent(source: nil)?.location ?? .zero }
 
 func pointerMoved(_ q: CGPoint) {
     if let e = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: q, mouseButton: .left) { post(e) }
+}
+
+/// (--return, background mode) The user lent their mouse for one step: the pointer goes back to where it was, unless
+/// they moved it themselves meanwhile.
+func giveBack(_ was: CGPoint, leftAt p: CGPoint) {
+    nap(60000)
+    let now = cursorPosition()
+    if simulating || hypot(now.x - p.x, now.y - p.y) <= 4 { pointerMoved(was) }
 }
 
 /// Moves the real pointer to p along a curve: slow start, fast middle, slow landing.
@@ -977,7 +1004,7 @@ func typeText(_ s: String, frontCheck: Bool = true, forHandry: Bool = false) -> 
     inputActive = true
     defer { inputActive = false }
     let watch = frontCheck ? FrontWatch(forHandry: forHandry) : nil
-    let src = CGEventSource(stateID: .hidSystemState)
+    let src = keySource()
     var typed = 0
     var sent: [String] = []
     func gate() {
@@ -1262,6 +1289,15 @@ func distance(_ p: CGPoint, _ r: CGRect) -> CGFloat {
     return (dx * dx + dy * dy).squareRoot()
 }
 
+/// frontInfo's window is the app's focused window (or the app has no accessibility window to compare with): not a guess by size.
+var windowExact = true
+
+/// The app's version and build, for what background mode learned about it.
+func versionOf(_ app: NSRunningApplication) -> String {
+    let info = app.bundleURL.flatMap { Bundle(url: $0)?.infoDictionary } ?? [:]
+    return [info["CFBundleShortVersionString"], info["CFBundleVersion"]].compactMap { $0 as? String }.joined(separator: " ")
+}
+
 /// The app and its window in front: { app, pid, bundleId, window, windowId, bounds, helperPid? }.
 func frontInfo(_ app: NSRunningApplication) -> [String: Any] {
     // A helper's window (Steam's page drawn by "Steam Helper"): the owner app is named, the window is the helper's.
@@ -1304,7 +1340,7 @@ func frontInfo(_ app: NSRunningApplication) -> [String: Any] {
         if let pos = a["AXPosition"] as? CGPoint, let size = a["AXSize"] as? CGSize, let same = mine.first(where: { d in
             guard let b = d[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { return false }
             return abs(r.minX - pos.x) < 2 && abs(r.minY - pos.y) < 2 && abs(r.width - size.width) < 2 && abs(r.height - size.height) < 2
-        }) { win = same }
+        }) { win = same } else { windowExact = false }
     }
     if let id = win?[kCGWindowNumber as String] as? Int { out["windowId"] = id }
     if let b = win?[kCGWindowBounds as String] as? [String: Any] { out["bounds"] = b }
@@ -1532,11 +1568,636 @@ func makeFixture(_ file: String) -> [String: Any] {
     return ["file": file, "w": W, "h": H, "drawn": drawn]
 }
 
+// MARK: - Frames (the watcher's fast mode)
+
+let lineLock = NSLock()
+/// One output line; the picture requests are answered from another thread.
+func emitLine(_ obj: Any) { lineLock.lock(); emit(obj); lineLock.unlock() }
+
+func jpegData(_ image: CGImage, quality: Double) -> Data? {
+    let data = NSMutableData()
+    guard let dest = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) else { return nil }
+    CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+    return CGImageDestinationFinalize(dest) ? data as Data : nil
+}
+
+/// frac (fractions of the picture, top-left) cut out and made at most `limit` pixels long (never enlarged).
+func smallCopy(_ image: CGImage, frac: CGRect, limit: Int) -> CGImage? {
+    let W = CGFloat(image.width), H = CGFloat(image.height)
+    let r = CGRect(x: (frac.minX * W).rounded(), y: (frac.minY * H).rounded(), width: max(1, (frac.width * W).rounded()), height: max(1, (frac.height * H).rounded())).intersection(CGRect(x: 0, y: 0, width: W, height: H))
+    guard !r.isEmpty else { return nil }
+    let part = r.width == W && r.height == H ? image : image.cropping(to: r)
+    guard let part else { return nil }
+    let k = min(1, CGFloat(limit) / max(r.width, r.height))
+    if k >= 1 { return part }
+    let w = max(1, Int((r.width * k).rounded())), h = max(1, Int((r.height * k).rounded()))
+    guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+    ctx.interpolationQuality = .medium
+    ctx.draw(part, in: CGRect(x: 0, y: 0, width: w, height: h))
+    return ctx.makeImage()
+}
+
+/// A picture as gw×gh grey averages.
+func greyCells(_ image: CGImage, _ gw: Int, _ gh: Int) -> [UInt8] {
+    var px = [UInt8](repeating: 0, count: gw * gh)
+    px.withUnsafeMutableBytes { buf in
+        guard let ctx = CGContext(data: buf.baseAddress, width: gw, height: gh, bitsPerComponent: 8, bytesPerRow: gw, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return }
+        ctx.interpolationQuality = .medium
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: gw, height: gh))
+    }
+    return px
+}
+
+/// The window with this id as ScreenCaptureKit gives it, or why not.
+@available(macOS 14.0, *)
+func shareableWindow(_ id: Int) -> (SCWindow?, String?) {
+    var found: SCWindow?
+    var problem: String? = "zaman aşımı"
+    let done = DispatchSemaphore(value: 0)
+    SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { content, error in
+        defer { done.signal() }
+        guard let content else { problem = error?.localizedDescription ?? "ekran içeriği alınamadı"; return }
+        found = content.windows.first(where: { Int($0.windowID) == id })
+        problem = found == nil ? "pencere ekranda değil" : nil
+    }
+    _ = done.wait(timeout: .now() + 5)
+    return (found, problem)
+}
+
+/// The whole window in memory, just large enough: a photo's size, or the watched part at the eye's size.
+@available(macOS 14.0, *)
+func windowImage(_ window: SCWindow, frac: CGRect, limit: Int, photoMax: Int) -> (CGImage?, String?) {
+    let filter = SCContentFilter(desktopIndependentWindow: window)
+    let W = window.frame.width, H = window.frame.height
+    let k = min(CGFloat(filter.pointPixelScale), max(CGFloat(photoMax) / max(W, H, 1), CGFloat(limit) / max(frac.width * W, frac.height * H, 1)))
+    let config = SCStreamConfiguration()
+    config.width = max(1, Int(W * k))
+    config.height = max(1, Int(H * k))
+    config.scalesToFit = true
+    config.showsCursor = false
+    config.ignoreShadowsSingleWindow = true
+    var image: CGImage?
+    var problem: String? = "zaman aşımı"
+    let done = DispatchSemaphore(value: 0)
+    SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) { img, error in
+        image = img
+        problem = img == nil ? (error?.localizedDescription ?? "görüntü alınamadı") : nil
+        done.signal()
+    }
+    _ = done.wait(timeout: .now() + 5)
+    return (image, problem)
+}
+
+/// A drawn 1600×900 "window" t ms after the start (tests; nothing is captured): still; noise (a faint flicker);
+/// moving (a block going round without end); moment (a block that is there from 600 to 1400 ms only).
+func syntheticImage(_ kind: String, _ t: Double) -> CGImage? {
+    let W = 1600, H = 900
+    guard let ctx = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+    func fill(_ x: Double, _ y: Double, _ w: Double, _ h: Double, _ g: Double) { ctx.setFillColor(CGColor(red: g, green: g, blue: g, alpha: 1)); ctx.fill(CGRect(x: x, y: Double(H) - y - h, width: w, height: h)) }
+    fill(0, 0, Double(W), Double(H), 0.9)
+    fill(100, 100, 300, 300, 0.3)
+    switch kind {
+    case "noise": if Int(t / 200) % 2 == 1 { fill(800, 400, 4, 24, 0.4) }
+    case "moving": fill(500 + 400 * (1 + sin(t / 400)), 500, 200, 200, 0.1)
+    case "moment": if t >= 600 && t < 1400 { fill(1000, 500, 300, 300, 0.1) }
+    default: break
+    }
+    return ctx.makeImage()
+}
+
+func runFrames() -> Never {
+    let synthetic = option("--synthetic")
+    let wantId = Int(option("--window") ?? "") ?? 0
+    let parts = (option("--rect") ?? "").split(separator: ",").compactMap { Double($0) }
+    let frac = parts.count == 4 ? CGRect(x: max(0, min(0.999, parts[0])), y: max(0, min(0.999, parts[1])), width: max(0.001, min(1, parts[2])), height: max(0.001, min(1, parts[3]))) : CGRect(x: 0, y: 0, width: 1, height: 1)
+    let limit = max(128, min(1024, Int(option("--max") ?? "") ?? 512))
+    let photoMax = max(limit, min(2560, Int(option("--photo-max") ?? "") ?? 1600))
+    let every = Double(max(100, Int(option("--every") ?? "") ?? 160)) / 1000 // at most 10 a second
+    let total = Double(Int(option("--for") ?? "") ?? 60000) / 1000
+    let keepSeconds = 15.0 // the larger copies stay this long, for a picture asked for after the eye has answered
+    let pauseFile = option("--pause-file")
+    let commands = flag("--commands")
+    if synthetic == nil {
+        guard wantId > 0 else { fail("Kullanım: frames --window ID", code: "BAD_ARGS") }
+        guard #available(macOS 14.0, *) else { fail("Bu macOS'ta ekran yakalama yok (macOS 14 gerekir).", code: "UNSUPPORTED") }
+    }
+    signal(SIGPIPE, SIG_DFL) // nobody reads any more: the process just ends
+    _ = CGMainDisplayID()
+
+    func dialogOpen() -> Bool {
+        guard let pauseFile, let data = FileManager.default.contents(atPath: pauseFile),
+              let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let until = (o["until"] as? NSNumber)?.doubleValue, until > Date().timeIntervalSince1970 * 1000 else { return false }
+        guard let pid = (o["pid"] as? NSNumber)?.int32Value else { return true }
+        return kill(pid, 0) == 0 || errno == EPERM
+    }
+
+    var kept: [(n: Int, at: Double, jpeg: Data)] = []
+    let keptLock = NSLock()
+    if commands {
+        // "picture ID N MAX [FX,FY,FW,FH]" on stdin → { picture: ID, jpeg, w, h } (or gone: true); stdin closing ends us
+        Thread.detachNewThread {
+            while let line = readLine() {
+                let p = line.split(separator: " ")
+                guard p.count >= 4, p[0] == "picture", let id = Int(p[1]), let n = Int(p[2]), let size = Int(p[3]) else { continue }
+                autoreleasepool {
+                    let f = p.count > 4 ? p[4].split(separator: ",").compactMap { Double($0) } : []
+                    let cut = f.count == 4 ? CGRect(x: f[0], y: f[1], width: f[2], height: f[3]) : CGRect(x: 0, y: 0, width: 1, height: 1)
+                    keptLock.lock(); let jpeg = kept.first(where: { $0.n == n })?.jpeg; keptLock.unlock()
+                    guard let jpeg, let src = CGImageSourceCreateWithData(jpeg as CFData, nil), let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { emitLine(["picture": id, "gone": true]); return }
+                    if f.count != 4 && size >= max(image.width, image.height) { emitLine(["picture": id, "jpeg": jpeg.base64EncodedString(), "w": image.width, "h": image.height]); return }
+                    guard let small = smallCopy(image, frac: cut, limit: size), let out = jpegData(small, quality: 0.75) else { emitLine(["picture": id, "gone": true]); return }
+                    emitLine(["picture": id, "jpeg": out.base64EncodedString(), "w": small.width, "h": small.height])
+                }
+            }
+            exit(0)
+        }
+    }
+
+    let t0 = Date()
+    var window: Any?
+    var lastList = Date.distantPast
+    var last: [UInt8] = []
+    var lastFine: [UInt8] = []
+    var lastFrameAt = Date.distantPast
+    var lastLineAt = Date.distantPast
+    var n = 0
+    /// The picture now; a problem is said in one line and ends the stream.
+    func grab() -> (CGImage, CGRect)? {
+        if let synthetic { return syntheticImage(synthetic, Date().timeIntervalSince(t0) * 1000).map { ($0, CGRect(x: 0, y: 0, width: 800, height: 450)) } }
+        guard #available(macOS 14.0, *) else { return nil }
+        // the window list again now and then: a window that moved or closed is seen
+        if Date().timeIntervalSince(lastList) > 1 {
+            let (found, problem) = shareableWindow(wantId)
+            guard let found else { emitLine(["error": "Pencere yakalanamadı: \(problem ?? "?")", "code": problem == "pencere ekranda değil" ? "NO_WINDOW" : "CAPTURE"]); exit(0) }
+            window = found
+            lastList = Date()
+        }
+        guard let w = window as? SCWindow else { return nil }
+        let (image, problem) = windowImage(w, frac: frac, limit: limit, photoMax: photoMax)
+        guard let image else { emitLine(["error": "Pencere yakalanamadı: \(problem ?? "?")", "code": "CAPTURE"]); exit(0) }
+        return (image, w.frame)
+    }
+    while Date().timeIntervalSince(t0) < total {
+        if getppid() != helperParent { exit(0) }
+        let tick = Date()
+        if dialogOpen() {
+            emitLine(["paused": true])
+            Thread.sleep(forTimeInterval: every)
+            continue
+        }
+        autoreleasepool {
+            guard let (image, frame) = grab() else { return }
+            // (the dialog opened while this one was being taken: it is not used)
+            if dialogOpen() { return }
+            guard let small = smallCopy(image, frac: frac, limit: limit) else { return }
+            let long = CGFloat(max(small.width, small.height))
+            let gw = max(2, Int((32 * CGFloat(small.width) / long).rounded())), gh = max(2, Int((32 * CGFloat(small.height) / long).rounded()))
+            let cells = greyCells(small, gw, gh)
+            let fine = greyCells(small, gw * 4, gh * 4)
+            let moved = last.count != cells.count || zip(last, cells).contains { abs(Int($0) - Int($1)) >= 6 }
+            // a change too small for the cells (one digit) still gives a picture now and then, for the regular look
+            let tiny = !moved && tick.timeIntervalSince(lastFrameAt) >= 3 && zip(lastFine, fine).contains { abs(Int($0) - Int($1)) >= 12 }
+            let at = Int(tick.timeIntervalSince1970 * 1000)
+            guard moved || tiny else {
+                if tick.timeIntervalSince(lastLineAt) >= 1 { emitLine(["same": true, "at": at]); lastLineAt = Date() }
+                return
+            }
+            let big = max(image.width, image.height) > photoMax ? smallCopy(image, frac: CGRect(x: 0, y: 0, width: 1, height: 1), limit: photoMax) : image
+            guard let jpeg = jpegData(small, quality: 0.7), let big, let photo = jpegData(big, quality: 0.85) else { return }
+            n += 1
+            last = cells; lastFine = fine; lastFrameAt = tick
+            keptLock.lock()
+            kept.append((n: n, at: tick.timeIntervalSince1970, jpeg: photo))
+            kept.removeAll { tick.timeIntervalSince1970 - $0.at > keepSeconds && $0.n != n }
+            keptLock.unlock()
+            emitLine(["n": n, "at": at, "ms": Int(Date().timeIntervalSince(tick) * 1000), "gw": gw, "gh": gh, "cells": cells.map { String(format: "%02x", $0) }.joined(),
+                      "w": small.width, "h": small.height, "bigW": big.width, "bigH": big.height, "jpeg": jpeg.base64EncodedString(),
+                      "bounds": ["X": frame.minX, "Y": frame.minY, "Width": frame.width, "Height": frame.height]])
+            lastLineAt = Date()
+        }
+        let rest = every - Date().timeIntervalSince(tick)
+        if rest > 0 { Thread.sleep(forTimeInterval: rest) }
+    }
+    exit(0)
+}
+
+// MARK: - Behind the front window (background mode)
+//
+// `behind …` acts on a window of an app that is NOT in front: it never activates the app, never moves the user's pointer
+// and never posts to the global event stream. Accessibility first; else events sent to that one process.
+//
+// Documented by Apple: CGEvent.postToPid; NSEvent.mouseEvent(… windowNumber:) and NSEvent.cgEvent; the fields
+// mouseEventWindowUnderMousePointer (91), …ThatCanHandleThisEvent (92), clickState and eventSourceUserData.
+// Only observed (AppKit on macOS 26, and other tools' reports), not documented:
+//   - AppKit takes the window of a CGEvent from raw field 51. The two documented fields alone leave NSEvent.windowNumber
+//     at 0 and a window behind drops the click. An NSEvent built with a windowNumber carries field 51 by itself, so clicks
+//     are built that way; scroll events have no such constructor and field 51 is written directly.
+//   - that an app which is not active handles such events at all: ordinary AppKit controls do; views that refuse the
+//     "first mouse" (many SwiftUI and custom views, WebKit pages), Chrome's page area and games often drop clicks. Hence
+//     accessibility first, a look at the window afterwards and a memory per app on the Node side (core/background.js).
+//   - keys go to the app's own key window whatever window was meant; so its focused window and element are compared first
+//     and before every chunk.
+// Dragging is not here: a drag session follows the real pointer. Right clicks neither: the menu would open over the
+// user's own window and take their clicks.
+//
+// --in-front: the same ways in an app that may be in front, so that background mode never needs the user's mouse. The
+// app being in front, or the user being in it, is then no reason to stop (core/yield.js waits for their hands); menus may
+// open; a right click asks for the control's own menu (AXShowMenu); the window is the app's topmost one at the point.
+
+let FIELD_WINDOW_NUMBER = CGEventField(rawValue: 51)! // observed, see above
+var fakeFocusFile: String?       // --fake-focus FILE (simulating only): "ok" while the intended field still has the focus
+
+/// What a simulated event was (tests): its kind, the window AppKit would see, the place, the flags, the mark.
+func eventFacts(_ e: CGEvent) -> [String: Any] {
+    var out: [String: Any] = ["type": Int(e.type.rawValue), "flags": Int(e.flags.rawValue), "marked": e.getIntegerValueField(.eventSourceUserData) == HANDRY_EVENT_MARK]
+    if e.type != .keyDown && e.type != .keyUp && e.type != .flagsChanged {
+        out["window"] = NSEvent(cgEvent: e)?.windowNumber ?? 0
+        out["x"] = Double(e.location.x); out["y"] = Double(e.location.y)
+        out["click"] = Int(e.getIntegerValueField(.mouseEventClickState))
+    }
+    return out
+}
+
+func focusedElement(_ app: NSRunningApplication) -> AXUIElement? {
+    openAccess(app)
+    return attribute(AXUIElementCreateApplication(app.processIdentifier), "AXFocusedUIElement").map { $0 as! AXUIElement }
+}
+
+/// A step that can't be done with the app behind. hands/desktop.js words the reason for the model, in both languages.
+func needsFront(_ why: String) -> Never {
+    emit(["error": "NEEDS_FRONT: \(why)", "code": "NEEDS_FRONT", "why": why])
+    exit(1)
+}
+
+/// Is the element in the window with this frame? (An app with two windows at one point answers for either.)
+func isIn(_ el: AXUIElement, _ window: CGRect) -> Bool {
+    guard let w = attribute(el, "AXWindow"), let r = frameOf(w as! AXUIElement) else { return true } // no window named: nothing against it
+    return abs(r.minX - window.minX) < 2 && abs(r.minY - window.minY) < 2 && abs(r.width - window.width) < 2 && abs(r.height - window.height) < 2
+}
+
+func frameOf(_ el: AXUIElement) -> CGRect? {
+    let a = fetch(el)
+    guard let pos = a["AXPosition"] as? CGPoint, let size = a["AXSize"] as? CGSize else { return nil }
+    return CGRect(origin: pos, size: size)
+}
+
+func settable(_ el: AXUIElement, _ name: String) -> Bool {
+    var yes = DarwinBoolean(false)
+    return AXUIElementIsAttributeSettable(el, name as CFString, &yes) == .success && yes.boolValue
+}
+
+func actionNames(_ el: AXUIElement) -> [String] {
+    var names: CFArray?
+    return AXUIElementCopyActionNames(el, &names) == .success ? (names as? [String] ?? []) : []
+}
+
+/// Does pressing it open a system menu? It would open over whatever the user is doing and take their next click.
+/// (In a Chromium page a pop-up button without a value opens a part of the page instead; one with a value is a select.)
+func opensMenu(_ a: [String: Any], chromium: Bool) -> Bool {
+    switch a["AXRole"] as? String {
+    case "AXMenuButton": return !chromium
+    case "AXPopUpButton": return !chromium || text(a["AXValue"]) != nil
+    default: return false
+    }
+}
+
+/// Presses a control through accessibility: its press, or what stands for one. nil: it has nothing of the kind.
+func pressQuietly(_ el: AXUIElement, _ a: [String: Any], double: Bool) -> String? {
+    let role = a["AXRole"] as? String ?? ""
+    if double { // "open" (a Finder row) is the only accessibility action that means a double click
+        return actionNames(el).contains("AXOpen") && AXUIElementPerformAction(el, "AXOpen" as CFString) == .success ? "AXOpen" : nil
+    }
+    if AXUIElementPerformAction(el, kAXPressAction as CFString) == .success { return "AXPress" }
+    if role == "AXMenuItem", AXUIElementPerformAction(el, kAXPickAction as CFString) == .success { return "AXPick" }
+    if role == "AXRow" || role == "AXCell" {
+        var row: AXUIElement? = el
+        for _ in 0..<3 {
+            guard let r = row else { break }
+            if settable(r, "AXSelected"), AXUIElementSetAttributeValue(r, "AXSelected" as CFString, kCFBooleanTrue) == .success { return "AXSelected" }
+            row = attribute(r, "AXParent").map { $0 as! AXUIElement }
+        }
+    }
+    if ["AXTextField", "AXTextArea", "AXComboBox"].contains(role), AXUIElementSetAttributeValue(el, "AXFocused" as CFString, kCFBooleanTrue) == .success { return "AXFocused" }
+    return nil
+}
+
+/// A left click sent to one process, meant for one of its windows (see above for the fields).
+func clickBehind(_ p: CGPoint, window: Int, double: Bool) {
+    for n in 1...(double ? 2 : 1) {
+        for (type, cgType) in [(NSEvent.EventType.leftMouseDown, CGEventType.leftMouseDown), (.leftMouseUp, .leftMouseUp)] {
+            guard let e = NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window,
+                                             context: nil, eventNumber: 0, clickCount: n, pressure: type == .leftMouseDown ? 1 : 0)?.cgEvent
+                    ?? CGEvent(mouseEventSource: nil, mouseType: cgType, mouseCursorPosition: p, mouseButton: .left) else { continue }
+            e.location = p
+            e.flags = []
+            e.setIntegerValueField(.mouseEventClickState, value: Int64(n))
+            e.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window))
+            e.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window))
+            post(e)
+            nap(20000)
+        }
+    }
+}
+
+/// The app's topmost window on the screen at a point (a sheet and a popover are windows of their own) and the process that drew it.
+func ownWindow(of pid: pid_t, at p: CGPoint) -> (number: Int, owner: pid_t, frame: CGRect)? {
+    for w in screenWindows() {
+        guard let owner = w[kCGWindowOwnerPID as String] as? pid_t, let number = w[kCGWindowNumber as String] as? Int, boundsOf(w).contains(p),
+              (w[kCGWindowAlpha as String] as? Double) ?? 1 > 0.05, owner == pid || ownerOrSelf(owner) == pid else { continue }
+        return (number, owner, boundsOf(w))
+    }
+    return nil
+}
+
+/// Opens the context menu of what is at a point, without the pointer. A menu keeps its app busy until it closes, so
+/// "no answer in time" means it opened.
+func openContextMenu(_ hit: AXUIElement) -> Bool {
+    var el: AXUIElement? = hit
+    for _ in 0..<8 {
+        guard let e = el else { return false }
+        if actionNames(e).contains("AXShowMenu") {
+            AXUIElementSetMessagingTimeout(e, 0.8)
+            let r = AXUIElementPerformAction(e, "AXShowMenu" as CFString)
+            return r == .success || r == .cannotComplete
+        }
+        el = attribute(e, "AXParent").map { $0 as! AXUIElement }
+    }
+    return false
+}
+
+func scrollBehind(_ dy: Int32, _ dx: Int32, at p: CGPoint, window: Int) {
+    let steps = max(1, Int((max(abs(dy), abs(dx)) + 199) / 200))
+    for _ in 0..<steps {
+        checkStop()
+        if let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy / Int32(steps), wheel2: dx / Int32(steps), wheel3: 0) {
+            e.location = p
+            e.flags = []
+            e.setIntegerValueField(FIELD_WINDOW_NUMBER, value: Int64(window))
+            e.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window))
+            e.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window))
+            post(e)
+        }
+        nap(16000)
+    }
+}
+
+/// Moves one scroll bar by `pixels` of content (positive: towards the end). nil: no bar that can be moved this way;
+/// false: it is already at that end.
+func moveBar(_ area: AXUIElement, _ name: String, pixels: Double, visible: Double, content: Double?) -> Bool? {
+    guard pixels != 0, let raw = attribute(area, name) else { return nil }
+    let bar = raw as! AXUIElement
+    guard let before = (attribute(bar, "AXValue") as? NSNumber)?.doubleValue else { return nil }
+    if (pixels > 0 && before >= 0.9999) || (pixels < 0 && before <= 0.0001) { return false }
+    let now = { (attribute(bar, "AXValue") as? NSNumber)?.doubleValue ?? before }
+    if settable(bar, "AXValue"), let content, content > visible + 1 {
+        let next = min(1, max(0, before + pixels / (content - visible)))
+        if AXUIElementSetAttributeValue(bar, "AXValue" as CFString, NSNumber(value: next)) == .success, abs(now() - before) > 0.00001 { return true }
+    }
+    // its page buttons, as often as the distance asks for
+    let wanted = pixels > 0 ? "AXIncrementPage" : "AXDecrementPage"
+    guard let page = (attribute(bar, "AXChildren") as? [AXUIElement])?.first(where: { attribute($0, "AXSubrole") as? String == wanted }) else { return nil }
+    for _ in 0..<min(10, max(1, Int((abs(pixels) / max(1, visible)).rounded(.up)))) {
+        checkStop()
+        guard AXUIElementPerformAction(page, kAXPressAction as CFString) == .success else { break }
+    }
+    return abs(now() - before) > 0.00001 ? true : nil
+}
+
+/// Scrolls what is under a point through its scroll area's bars. nil: there are none.
+func scrollQuietly(_ hit: AXUIElement, dy: Double, dx: Double) -> Bool? {
+    var el: AXUIElement? = hit
+    for _ in 0..<12 {
+        guard let e = el else { return nil }
+        if attribute(e, "AXRole") as? String == "AXScrollArea", let r = frameOf(e) {
+            let inner = (attribute(e, "AXContents") as? [AXUIElement])?.first.flatMap(frameOf)
+            // wheel numbers: negative is down / right
+            let v = moveBar(e, "AXVerticalScrollBar", pixels: -dy, visible: r.height, content: inner.map { $0.height })
+            let h = moveBar(e, "AXHorizontalScrollBar", pixels: -dx, visible: r.width, content: inner.map { $0.width })
+            if v == true || h == true { return true }
+            if v == false || h == false { return false }
+        }
+        el = attribute(e, "AXParent").map { $0 as! AXUIElement }
+    }
+    return nil
+}
+
+/// Puts text into a field through accessibility and looks whether it is there. nil: this field doesn't take it.
+func writeQuietly(_ el: AXUIElement, _ value: String, replace: Bool) -> String? {
+    let read = { attribute(el, "AXValue") as? String ?? (attribute(el, "AXValue") as? NSAttributedString)?.string }
+    guard let before = read() ?? (replace ? "" : nil) else { return nil } // can't be checked: keys are the honest way
+    let squeezed = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
+    let secret = attribute(el, "AXSubrole") as? String == "AXSecureTextField" // shows dots: only their number can be compared
+    if secret, !replace { return nil }
+    let same = { (s: String) in secret ? s.count == value.count : squeezed(s) == squeezed(value) }
+    // a web page's field answers a moment later; giving up too early would write the text twice
+    let shows = { (done: (String) -> Bool) -> Bool in
+        for _ in 0..<10 { if let v = read(), done(v) { return true }; usleep(50000) }
+        return false
+    }
+    if replace, settable(el, "AXValue"), AXUIElementSetAttributeValue(el, "AXValue" as CFString, value as CFString) == .success, shows(same) { return "AXValue" }
+    guard settable(el, "AXSelectedText") else { return nil }
+    if replace {
+        var all = CFRange(location: 0, length: (read() ?? "").utf16.count)
+        if let range = AXValueCreate(.cfRange, &all) { AXUIElementSetAttributeValue(el, "AXSelectedTextRange" as CFString, range) }
+    }
+    guard AXUIElementSetAttributeValue(el, "AXSelectedText" as CFString, value as CFString) == .success else { return nil }
+    return shows({ replace ? same($0) : $0 != before && $0.contains(value) }) ? "AXSelectedText" : nil
+}
+
+/// Is the user working in that window right now, with the app still behind (scrolling it under the pointer)?
+func userIsIn(_ window: Int) -> Bool {
+    let recent = [CGEventType.scrollWheel, .leftMouseDown, .rightMouseDown].contains { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) < 1.5 }
+    guard recent else { return false }
+    let at = cursorPosition()
+    return screenWindows().first { ($0[kCGWindowLayer as String] as? Int) == 0 && boundsOf($0).contains(at) }?[kCGWindowNumber as String] as? Int == window
+}
+
+func runBehind() {
+    let windowText = option("--window"), expect = option("--expect"), atText = option("--at"), focusPath = option("--focus")
+    let double = flag("--double"), noAx = flag("--no-ax"), noEvents = flag("--no-events")
+    let inFront = flag("--in-front"), right = flag("--right")
+    if flag("--simulate") {
+        simulating = true
+        simulatePace = option("--pace-ms").flatMap { Double($0) }.map { UInt32(max(0, $0) * 1000) }
+        fakeFrontFile = option("--fake-front")
+        fakeFocusFile = option("--fake-focus")
+    }
+    let what = args.isEmpty ? "" : args.removeFirst()
+    guard let pidText = pidOpt, let pid = pid_t(pidText), var window = windowText.flatMap({ Int($0) }) ?? (inFront ? 0 : nil) else { fail("Kullanım: behind press|click|text|key|scroll … --pid N --window ID (ya da --in-front)", code: "BAD_ARGS") }
+    let app: NSRunningApplication? = simulating ? nil : targetApp(pid: String(pid), name: nil)
+    var frame = CGRect.infinite
+    behindPid = pid
+    /// (--in-front) The window under the point, before an event goes there.
+    func aim(_ p: CGPoint) {
+        guard inFront, !simulating else { return }
+        guard let w = ownWindow(of: pid, at: p) else { needsFront("outside") }
+        window = w.number; behindPid = w.owner; frame = w.frame
+    }
+    if !simulating, !inFront {
+        // events go to the process that drew the window (Steam's page belongs to "Steam Helper")
+        guard let w = screenWindows().first(where: { ($0[kCGWindowNumber as String] as? Int) == window }), let owner = w[kCGWindowOwnerPID as String] as? pid_t,
+              owner == pid || ownerOrSelf(owner) == pid else { needsFront("window") }
+        behindPid = owner
+        frame = boundsOf(w)
+    }
+    // Looked at before the first step and between all of them: the approval card, the app coming to the front, the user working in it.
+    let watch = {
+        if confirmDialogOpen() { fail("Onay penceresi açık; arkada da hiçbir şey yapılmaz.", code: "WAIT_USER") }
+        if !inFront, frontOwnerPid() == pid || (!simulating && userIsIn(window)) {
+            releaseHeld()
+            var out: [String: Any] = ["error": "Kullanıcı bu uygulamaya geçti; arkadaki iş durdu.", "code": "TARGET_IN_USE"]
+            if let p = typingProgress { out["typed"] = p.typed; out["total"] = p.total }
+            emit(out)
+            exit(1)
+        }
+    }
+    behindGate = watch
+    checkStop()
+    var done: [String: Any] = ["ok": true]
+
+    /// Keys only go out while the app's own focus is where they are meant for: the window, and the element.
+    func holdFocus(_ wanted: AXUIElement?) {
+        var ok: () -> Bool
+        if simulating {
+            ok = { fakeFocusFile.flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }?.hasPrefix("ok") ?? true }
+        } else {
+            let app = app!
+            let appEl = AXUIElementCreateApplication(app.processIdentifier)
+            let win = focusedWindow(appEl), start = focusedElement(app)
+            guard let win, let r = frameOf(win), abs(r.minX - frame.minX) < 2, abs(r.minY - frame.minY) < 2, abs(r.width - frame.width) < 2, abs(r.height - frame.height) < 2 else {
+                needsFront("other_window")
+            }
+            guard let start else { needsFront("focus_unknown") }
+            if let wanted, !CFEqual(wanted, start) { needsFront("focus_field") }
+            ok = { focusedElement(app).map { CFEqual($0, start) } == true && focusedWindow(appEl).map { CFEqual($0, win) } == true }
+        }
+        behindGate = {
+            watch()
+            guard ok() else {
+                releaseHeld()
+                var out: [String: Any] = ["error": "Arkadaki uygulamada odak başka yere geçti; kalan tuşlar gönderilmedi.", "code": "FOCUS_MOVED"]
+                if let p = typingProgress { out["typed"] = p.typed; out["total"] = p.total }
+                emit(out)
+                exit(1)
+            }
+        }
+        checkStop()
+    }
+    func say(_ way: String, _ method: String, at p: CGPoint?) {
+        done["way"] = way; done["method"] = method
+        if let p, sane(p.x), sane(p.y) { done["x"] = whole(p.x); done["y"] = whole(p.y) }
+        if inFront, let p { done["window"] = simulating ? window : ownWindow(of: pid, at: p)?.number ?? window }
+    }
+    func noWay(_ why: String) -> Never { needsFront(noEvents ? "no_effect" : why) }
+
+    switch what {
+    case "press", "click":
+        var el: AXUIElement?, info: [String: Any] = [:], p: CGPoint?
+        var menu = false, under: AXUIElement?
+        if what == "press" {
+            guard let path = args.first else { fail("Yol verilmedi.", code: "BAD_ARGS") }
+            menu = path.hasPrefix("m")
+            guard let app else { fail("press denenemez", code: "BAD_ARGS") }
+            let e = resolve(path, app)
+            if let expect, !expect.isEmpty, !labelOf(e).lowercased().contains(expect.lowercased()) {
+                fail("Pencere değişmiş: \(path) artık \"\(expect)\" değil. Yeniden oku.", code: "STALE")
+            }
+            el = e; info = fetch(e); p = menu ? nil : center(e); under = e
+        } else {
+            guard args.count >= 2, let x = Double(args[0]), let y = Double(args[1]) else { fail("Kullanım: behind click <x> <y>", code: "BAD_ARGS") }
+            let at = CGPoint(x: x, y: y)
+            p = at
+            aim(at)
+            if let app {
+                var found: AXUIElement?
+                let appEl = AXUIElementCreateApplication(behindPid ?? app.processIdentifier)
+                AXUIElementSetMessagingTimeout(appEl, 1.0)
+                if AXUIElementCopyElementAtPosition(appEl, Float(x), Float(y), &found) == .success, let hit = found, inFront || isIn(hit, frame) {
+                    under = hit
+                    if let (e, a) = actionableAncestor(hit) { el = e; info = a }
+                }
+            }
+        }
+        if right {
+            guard inFront else { needsFront("menu") }
+            guard let under, openContextMenu(under) else { needsFront("right") }
+            say("ax", "AXShowMenu", at: p)
+            break
+        }
+        if let app, !inFront, el != nil, opensMenu(info, chromium: isChromium(app)) { needsFront("menu") }
+        if let el, !noAx, let method = pressQuietly(el, info, double: double) { say("ax", method, at: p); break }
+        guard !menu, !noEvents, let p else { noWay("no_press") }
+        aim(p)
+        guard frame.contains(p) else { needsFront("outside") }
+        checkStop()
+        inputActive = true
+        clickBehind(p, window: window, double: double)
+        inputActive = false
+        say("event", "click", at: p)
+
+    case "text":
+        guard args.count >= 2 else { fail("Kullanım: behind text <yol|-> <metin>", code: "BAD_ARGS") }
+        let value = args[1], replace = args[0] != "-"
+        var el: AXUIElement?
+        if let app {
+            el = replace ? resolve(args[0], app) : focusedElement(app)
+            if replace, let e = el { AXUIElementSetAttributeValue(e, "AXFocused" as CFString, kCFBooleanTrue); usleep(60000) }
+            guard let e = el, isIn(e, frame) else { needsFront("no_field") }
+        }
+        // a line break is a key press (it may send a message), so such text goes as keys
+        if let el, !noAx, replace || !value.contains("\n"), let method = writeQuietly(el, value, replace: replace) { say("ax", method, at: center(el)); break }
+        guard !noEvents else { noWay("no_effect") }
+        holdFocus(replace ? el : nil)
+        if replace { sendKey("cmd+a") }
+        if replace, value.isEmpty { sendKey("delete") } // an empty text clears the field
+        let r = typeText(value, frontCheck: false)
+        done["typed"] = r.typed
+        say("event", "keys", at: el.flatMap(center))
+
+    case "key":
+        guard let combo = args.first else { fail("Tuş verilmedi.", code: "BAD_ARGS") }
+        guard !noEvents else { noWay("no_effect") }
+        holdFocus(focusPath.flatMap { path in app.map { resolve(path, $0) } })
+        sendKey(combo)
+        say("event", "keys", at: app.flatMap(focusedElement).flatMap(center))
+
+    case "scroll":
+        let at = (atText ?? "").split(separator: ",").compactMap { Double($0) }
+        guard at.count == 2, let dy = Int32(args.first ?? "") else { fail("Kullanım: behind scroll <dy> [dx] --at x,y", code: "BAD_ARGS") }
+        let dx = Int32(args.count > 1 ? args[1] : "") ?? 0, p = CGPoint(x: at[0], y: at[1])
+        aim(p)
+        if !noAx, app != nil {
+            var found: AXUIElement?
+            if AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(behindPid ?? pid), Float(p.x), Float(p.y), &found) == .success, let hit = found, inFront || isIn(hit, frame),
+               let moved = scrollQuietly(hit, dy: Double(dy), dx: Double(dx)) {
+                done["moved"] = moved
+                say("ax", "AXScrollBar", at: p)
+                break
+            }
+        }
+        guard !noEvents else { noWay("no_effect") }
+        guard frame.contains(p) else { needsFront("outside") }
+        scrollBehind(dy, dx, at: p, window: window)
+        say("event", "wheel", at: p)
+
+    default:
+        fail("Bilinmeyen: behind \(what)", code: "BAD_ARGS")
+    }
+    if simulating { done["simulated"] = true; done["posted"] = simulatedPosts; done["behind"] = simulatedBehind }
+    emit(done)
+}
+
 // MARK: - Commands
 
 let command = args.isEmpty ? "help" : args.removeFirst()
 let pidOpt = option("--pid")
 let appOpt = option("--app")
+// (background mode) --no-pointer: the user's own pointer is never moved; what needs it answers NEEDS_POINTER.
+// --return: they lent it, and it goes back afterwards.
+let mayClick = ["press", "setvalue", "click", "scroll", "drag"].contains(command)
+let noPointer = mayClick && flag("--no-pointer"), returnPointer = mayClick && flag("--return")
+let pointerWas = returnPointer ? cursorPosition() : .zero
 
 switch command {
 case "trusted":
@@ -1579,7 +2240,16 @@ case "menubar":
     emit(out)
 
 case "frontmost":
-    emit(frontInfo(targetApp(pid: pidOpt, name: appOpt)))
+    // --behind: for background mode; the app's version too, and a window id only when it is surely the focused window
+    let strict = flag("--behind")
+    let app = targetApp(pid: pidOpt, name: appOpt)
+    var out = frontInfo(app)
+    if strict {
+        if !windowExact { out.removeValue(forKey: "windowId"); out.removeValue(forKey: "bounds") }
+        out["version"] = versionOf(app)
+        if isChromium(app) { out["chromium"] = true }
+    }
+    emit(out)
 
 case "visible":
     // What is showing: the front app (and how many of its windows are on the screen) and the normal windows on the
@@ -1766,6 +2436,16 @@ case "sig":
     }
     exit(0)
 
+case "frames":
+    // frames --window ID [--rect FX,FY,FW,FH] [--max 512] [--photo-max 1600] [--every MS] [--for MS] [--pause-file F]
+    // [--commands]: for the watcher's fast mode. A small JPEG of the window (or of that part of it) each time it
+    // differs from the last one given, with its time and grey cells as `sig` gives them, one JSON line each;
+    // { same } once a second while nothing changes, { paused } while Handry's confirmation dialog is open. All in
+    // memory: nothing is written. The last 15 s stay here in a larger size (the whole window, long side ≤ photo-max):
+    // "picture ID N MAX [rect]" on stdin (--commands) gives one of them, whole or a part. Ends when the window leaves
+    // the screen, when stdin closes, when the parent process goes. --synthetic: drawn pictures, no capture (tests).
+    runFrames()
+
 case "tree":
     let menus = flag("--menus")
     let onlyMenus = flag("--only-menus")
@@ -1792,10 +2472,13 @@ case "press":
     }
     if AXUIElementPerformAction(el, kAXPressAction as CFString) == .success {
         emit(["ok": true, "method": "AXPress"])
+    } else if noPointer {
+        fail("Bu öğeye fare olmadan basılamıyor.", code: "NEEDS_POINTER")
     } else if let p = center(el) {
         // no accessibility press: a real click, only when nothing of another app covers the element
         if let problem = coverProblem(pid: app.processIdentifier, at: p) { fail(problem, code: "NOT_FRONT") }
         click(p)
+        if returnPointer { giveBack(pointerWas, leftAt: p) }
         emit(["ok": true, "method": "click", "x": whole(p.x), "y": whole(p.y)])
     } else {
         fail("Öğeye basılamadı.", code: "PRESS_FAILED")
@@ -1822,7 +2505,20 @@ case "setvalue":
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier else {
             fail("\(target.localizedName ?? "Uygulama") öne getirilemedi; klavyeyle yazılmadı.", code: "NOT_FRONT")
         }
-        if let p = center(el) { click(p) }
+        // the field gets the keys only when the focus is in it: without the pointer that is looked at, not assumed
+        let focused = { focusedElement(target).map { CFEqual($0, el) } == true }
+        if noPointer {
+            if !focused(), let p = center(el), let w = ownWindow(of: target.processIdentifier, at: p) {
+                behindPid = w.owner
+                clickBehind(p, window: w.number, double: false)
+                behindPid = nil
+                usleep(80000)
+            }
+            guard focused() else { fail("O alan fare olmadan odağa alınamadı.", code: "NEEDS_POINTER") }
+        } else if let p = center(el) {
+            click(p)
+            if returnPointer { giveBack(pointerWas, leftAt: p) }
+        }
         usleep(80000)
         sendKey("cmd+a")
         typeText(value)
@@ -1938,6 +2634,7 @@ case "click":
         }
     }
     click(CGPoint(x: x, y: y), right: right, double: double)
+    if returnPointer { giveBack(pointerWas, leftAt: CGPoint(x: x, y: y)) }
     emit(["ok": true])
 
 case "glide":
@@ -1970,6 +2667,7 @@ case "scroll":
         if let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy / Int32(steps), wheel2: dx / Int32(steps), wheel3: 0) { post(e) }
         usleep(simulating ? 1000 : 16000)
     }
+    if returnPointer, let at, at.count == 2 { giveBack(pointerWas, leftAt: CGPoint(x: at[0], y: at[1])) }
     emit(simulating ? ["ok": true, "simulated": true, "posted": simulatedPosts, "marked": simulatedMarked] as [String: Any] : ["ok": true] as [String: Any])
 
 case "drag":
@@ -2009,6 +2707,7 @@ case "drag":
         simulating = true
         simulatePace = option("--pace-ms").flatMap { Double($0) }.map { UInt32(max(0, $0) * 1000) }
         runDrag(plan["events"] as? [[String: Any]] ?? [])
+        if returnPointer { giveBack(pointerWas, leftAt: b) }
         plan.removeValue(forKey: "events")
         plan["ok"] = true; plan["simulated"] = true; plan["posted"] = simulatedPosts; plan["marked"] = simulatedMarked
         emit(plan)
@@ -2025,6 +2724,7 @@ case "drag":
         }
     }
     runDrag(plan["events"] as? [[String: Any]] ?? [])
+    if returnPointer { giveBack(pointerWas, leftAt: b) }
     plan.removeValue(forKey: "events")
     plan["ok"] = true
     emit(plan)
@@ -2195,7 +2895,15 @@ case "automation":
 
 case "focused":
     // Which app has the keyboard focus (a non-activating panel can have it
-    // while another app is "in front").
+    // while another app is "in front"). --pid N: that app's own focused element and window, in front or not.
+    if let pidText = pidOpt, let pid = pid_t(pidText) {
+        let app = targetApp(pid: String(pid), name: nil)
+        guard let el = focusedElement(app) else { emit(["found": false]); break }
+        let a = fetch(el)
+        emit(["found": true, "pid": pid, "app": app.localizedName ?? "", "role": String((a["AXRole"] as? String ?? "").dropFirst(2)),
+              "name": cut([text(a["AXTitle"]), text(a["AXDescription"]), text(a["AXPlaceholderValue"])].compactMap { $0 }.joined(separator: " "), 80)])
+        break
+    }
     guard let raw = attribute(AXUIElementCreateSystemWide(), "AXFocusedUIElement") else { emit(["found": false]); break }
     let el = raw as! AXUIElement
     var owner: pid_t = 0
@@ -2433,6 +3141,9 @@ case "pressat":
     click(middle)
     emit(["ok": true, "method": "click", "x": whole(middle.x), "y": whole(middle.y), "control": info])
 
+case "behind":
+    runBehind()
+
 default:
-    emit(["commands": ["trusted", "apps", "frontmost", "visible", "tree", "press", "focus", "setvalue", "type", "key", "keyplan", "click", "drag", "scroll", "activate", "axrestore"]])
+    emit(["commands": ["trusted", "apps", "frontmost", "visible", "tree", "press", "focus", "setvalue", "type", "key", "keyplan", "click", "drag", "scroll", "behind", "activate", "axrestore"]])
 }

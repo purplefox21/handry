@@ -4,8 +4,10 @@
 // is hidden most of the time, and macOS slows a hidden web view down. The server's talker decides whether
 // the phrase was meant for Handry. For the ones that weren't (the server ends them quietly: ignore, echo,
 // unsure, empty, hush) nothing happens; the others light up the island and their events go to the bar's page
-// as they stream (the bar itself comes out only if it is out already or the user turned that on). While Handry talks, the live words go to
-// /api/talk/partial, so speaking over Handry quiets it. The words are never logged here.
+// as they stream (the bar itself comes out only if it is out already or the user turned that on). The live words go to /api/talk/partial: at
+// most once a second, so the server gets the screen ready before the sentence ends (core/prepare.js; on this Mac, no
+// model hears of them), and 4 times a second while Handry talks, so speaking over Handry quiets it. The words are never
+// logged here, nor there.
 // Instant words (S19, InstantWords below): the server's short list for the app in front is asked for every 2 s
 // while voice mode is on (GET /api/talk/instant); the listener fires one from the live words
 // (POST /api/talk/instant), and that phrase's final sentence goes with instantDone: true.
@@ -82,8 +84,8 @@ final class VoiceTalk: NSObject, URLSessionDataDelegate {
         return body
     }
 
-    /// The words heard so far while Handry talks.
-    func partial(_ text: String) { post("api/talk/partial", ["text": text]) }
+    /// The words heard so far (over: while Handry talks).
+    func partial(_ text: String, over: Bool) { post("api/talk/partial", ["text": text, "open": true, "over": over]) }
 
     /// ⌥Esc: the server stops the job and Handry's voice.
     func stop() { post("api/stop", [:]) }

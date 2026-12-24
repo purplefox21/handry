@@ -425,7 +425,7 @@ await check('Menü öğesi iki dilde ve ayrıntılı ayarlarda; config varsayıl
   const swift = read('app/macos/Handry.swift');
   const cfg = JSON.parse(read('handry.config.json'));
   return {
-    ok: /L\("Ben dokununca dur", "Stop when I touch it"\)/.test(swift) && /yieldItem\(\)/.test(swift) && swift.includes('--test-yield') && cfg.yield?.enabled === true
+    ok: /case "yield": userTouch\.setEnabled\(on\)/.test(swift) && /data-app-switch="yield"/.test(fs.readFileSync(new URL('../app/public/index.html', import.meta.url), 'utf8')) && swift.includes('--test-yield') && cfg.yield?.enabled === true
       && /Ben dokununca dur/.test(read('docs/REHBER.md')) && /Stop when I touch it/.test(read('docs/GUIDE.md')),
     note: 'menü, config, rehberler'
   };

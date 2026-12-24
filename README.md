@@ -4,7 +4,7 @@
 *By Berat Olekli ([purplefox](https://github.com/purplefox21)).*
 You talk or type. Claude plans the steps, TypeSafe Jev picks the right button in about a third of a second, and Handry's own code clicks, types and checks the result. It asks you before anything risky.
 
-<!-- Demo GIF / video goes here -->
+[Watch the video and download the app](https://handry.purpfox.studio)
 
 Handry started as a way to stop filling in App Store Connect by hand (pricing, the age rating questionnaire, the privacy questionnaire, descriptions, screenshots). It now runs my Mac every day: music, windows, files, forms, logins, timers, and other Claude Code sessions.
 
@@ -44,7 +44,7 @@ Handry started as a way to stop filling in App Store Connect by hand (pricing, t
 - New strong passwords for sign-ups, saved to the Keychain for that site only.
 
 **Voice and presence**
-- Speaks English or Turkish: the window, the bar, the menu, spoken answers, confirmations and phone messages. It follows your Mac's language; Settings › Language or the menu bar menu › Language switches it.
+- Speaks English or Turkish: the window, the bar, the menu, spoken answers, confirmations and phone messages. It follows your Mac's language; Settings › General › Language switches it.
 - "Hey Handry", push-to-talk, spoken answers.
 - A bar that grows out of the camera notch (⌥Space, or a click on the notch) and a frosted-glass chat window.
 - A small pixel-art hand that walks on its fingers along the Dock and the tops of your windows, and shows what Handry is doing.
@@ -100,7 +100,7 @@ You (voice or text)
 
 `Handry-<version>.dmg` holds the whole app, including its own Node, for Apple silicon and Intel. Open it, drag Handry to Applications, open it from there. No terminal, Xcode or Homebrew. On first launch it asks for permissions and, if you want the bigger tasks, offers to install Claude and sign you in.
 
-The first public download isn't up yet. To make one yourself: `node cli.js app package` (needs the source setup below). Other Macs only open it without a warning once it is signed with a Developer ID and notarized by Apple; see the comment at the top of `app/macos/package.js`.
+Download it from https://handry.purpfox.studio. To make the package yourself: `node cli.js app package` (needs the source setup below). Other Macs only open it without a warning once it is signed with a Developer ID and notarized by Apple; see the comment at the top of `app/macos/package.js`.
 
 Needs: macOS 13.5 or later, Google Chrome, and a Claude subscription for bigger tasks (simple commands work without it).
 
@@ -112,7 +112,7 @@ Needs:
 - Node.js 20 or later (developed on 26)
 - Google Chrome
 - Xcode Command Line Tools (`xcode-select --install`), for the Swift helper and the app
-- [Claude Code](https://claude.com/claude-code) signed in with a Claude subscription (the default brain)
+- One of these, signed in with your own plan (the app's Setup page installs and connects it): [Claude Code](https://claude.com/claude-code) (the default and the most tested), Codex with a ChatGPT plan, or Antigravity with a Google account
 - Optional: a TypeSafe Jev API key (smarter element picking, risk checks and fast path; Handry works without one)
 - Optional: [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and a model for voice input
 
@@ -132,7 +132,7 @@ node cli.js app open
 claude mcp add --scope user handry -- node "$(pwd)/mcp/server.js"
 ```
 
-On first launch the app opens a permissions window (menu › Permissions…). Only Accessibility is needed to start; Screen Recording, Microphone and Speech Recognition are recommended; the rest macOS asks for when a task comes up. You decide each one.
+On first launch the app opens a Setup page (menu › Help › Setup…): your AI, the permissions, letting Claude and ChatGPT use Handry (MCP), a first command. Only Accessibility is needed to start; Screen Recording, Microphone and Speech Recognition are recommended; the rest macOS asks for when a task comes up. You decide each one.
 
 If System Settings shows a permission on but the window doesn't, the row tells you what to do: **Restart** when macOS only applies it after a restart (Screen Recording), **Reset Entry** when the entry belongs to an earlier build. Without an Apple certificate macOS treats every new build as a new app, so don't rebuild a source copy needlessly.
 
@@ -164,7 +164,7 @@ Measured on my Mac:
 
 ## Tests
 
-`tests/` has 38 end-to-end scripts that run against real Chrome, real Mac apps and the real Jev. Most use a throwaway Handry folder and their own Chrome profile, so your setup isn't touched; the comment at the top of each file says what it opens or changes. Most spend a few Jev calls, and `app-e2e` uses a little of your Claude subscription.
+`tests/` has 85 end-to-end scripts. Some run against real Chrome, real Mac apps and the real Jev, many only with stand-ins. Most use a throwaway Handry folder and their own Chrome profile, so your setup isn't touched; the comment at the top of each file says what it opens or changes. Most spend a few Jev calls, and `app-e2e` uses a little of your Claude subscription.
 
 ```bash
 node tests/mcp-smoke.mjs              # the MCP server and a form, end to end (uses the Handry Chrome window)
@@ -205,7 +205,7 @@ tests/     end-to-end tests and test pages
 
 Handry is free to use. If it helps you:
 
-- ⭐ Star [the repo](https://github.com/purplefox21/handry): it helps other people find it.
+- Star this repository.
 - Follow me on [LinkedIn](https://www.linkedin.com/in/berat-olekli/) and on GitHub ([purplefox21](https://github.com/purplefox21)).
 
 ## License

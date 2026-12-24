@@ -36,7 +36,7 @@ export async function doctor() {
 
   lines.push(ok('Node', process.version));
   if (jev.jevOff()) {
-    lines.push(ok('Jev (TypeSafe)', T("yok; Jev'siz çalışıyor: öğeler kelimeyle bulunuyor, hızlı yol kurallarla (anahtar eklersen Jev'e geçer: Ayarlar › Jev ya da node cli.js jev key)", 'none; working without it: elements are found by their words, the fast path by rules (add a key to switch to Jev: Settings › Jev or node cli.js jev key)')));
+    lines.push(ok('Jev (TypeSafe)', T("yok; Jev'siz çalışıyor: öğeler kelimeyle bulunuyor, hızlı yol kurallarla (anahtar eklersen Jev'e geçer: Ayarlar › Gelişmiş › Jev ya da node cli.js jev key)", 'none; working without it: elements are found by their words, the fast path by rules (add a key to switch to Jev: Settings › Advanced › Jev or node cli.js jev key)')));
   } else {
     try {
       const t = Date.now();

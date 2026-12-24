@@ -21,10 +21,12 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { config, homeDir } from './config.js';
 import { findBinary } from '../brain/common.js';
+import { signedOut } from '../brain/claude-code.js';
 import { APP_NAME } from './brand.js';
 import { T, lang } from './i18n.js';
 import { summary as knownOnThisMac } from './computer.js';
 import { factLines } from './memory.js';
+import { fence, dataRule } from '../guard/untrusted.js';
 import { fromClaudeResult, recordEntries } from './usage.js';
 
 export const KINDS = ['IGNORE', 'SAY', 'DO', 'ACT', 'WORK', 'ADD', 'NEW', 'CANCEL'];
@@ -60,6 +62,7 @@ ${T('Speak Turkish, informally ("sen", never "siz").', 'Speak English, informall
 The user wants to use the Mac without a keyboard or a mouse: by talking to you. So take what they say the way a person who knows them would: fill in what is obvious from the conversation, from what is on the screen and from what you know about them, and do it; ask only when a wrong guess would cost something.
 
 Each message from ${APP_NAME} has what was heard or typed, and lines in [brackets] about now: how it reached you (typed in the bar, said after the wake word or push to talk, or heard while ${APP_NAME} listens all the time), how sure the speech recognition was, what is on the screen, whether a job is running and its latest steps, whether a confirmation dialog is open, what was done since your last answer. You remember the whole conversation: use it.
+${dataRule()}
 
 Reply in exactly one of these forms. The tag comes first, nothing before it:
 IGNORE
@@ -115,7 +118,7 @@ ${act ? `- ACT only when the message has an "[Ekranda şu an …]" block (the fr
 - If a confirmation dialog is open and the user says yes, no or "approve", SAY that they have to answer in the dialog on the screen (or on the phone); you can never approve anything for them.
 - Never say a job is done before a job line says so.
 - Eye tracking, hand or finger gestures and scrolling by itself while the user reads are not in this version: a request clearly about scrolling is DO: aşağı kaydır (or yukarı); anything else of these is SAY, one short sentence that it isn't in this version.
-${known ? `\nWhat ${APP_NAME} knows about this Mac (names only):\n${known}\n` : ''}${facts.length ? `\nWhat you know about the user (${APP_NAME}'s memory; use it, don't recite it):\n${facts.join('\n')}\n` : ''}
+${known ? `\nWhat ${APP_NAME} knows about this Mac (names only):\n${known}\n` : ''}${facts.length ? `\nWhat you know about the user (${APP_NAME}'s memory; use it, don't recite it):\n${fence(facts.join('\n'), 'memory')}\n` : ''}
 Examples (the user's words only):
 "Handry, sesi biraz kıs" → DO: sesi biraz kıs
 "Sissifulle!" → DO: sesi fulle
@@ -431,6 +434,7 @@ export function createTalker({ transport = scriptedTransport(), seed = () => '',
     available() {
       if (!s().enabled) return { ok: false, reason: T('konuşan model kapalı (handry.config.json › talker.enabled)', 'the talker is turned off (handry.config.json › talker.enabled)') };
       if (!transport && !bin()) return { ok: false, reason: T('claude komutu bulunamadı', 'the claude command was not found') };
+      if (!transport && signedOut()) return { ok: false, reason: T('Claude\'a giriş yapılmamış', 'not signed in to Claude') };
       if (Date.now() < downUntil) return { ok: false, reason: downWhy };
       return { ok: true };
     },

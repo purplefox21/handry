@@ -40,9 +40,9 @@ for (const [name, id] of APPS) {
   mk(path.join(process.env.JEVIS_APP_DIRS, `${name}.app`, 'Contents'));
   fs.writeFileSync(path.join(process.env.JEVIS_APP_DIRS, `${name}.app`, 'Contents', 'Info.plist'), `<?xml version="1.0"?><plist><dict><key>CFBundleIdentifier</key>\n<string>${id}</string></dict></plist>`);
 }
-for (const d of ['Desktop/Marketing', 'Desktop/jev', 'Desktop/projeler/aiTinder', 'Documents/Faturalar', 'Downloads/Kurulum', 'Pictures', 'Movies']) mk(path.join(HOMEDIR, d));
+for (const d of ['Desktop/Marketing', 'Desktop/jev', 'Desktop/projeler/aiGarden', 'Documents/Faturalar', 'Downloads/Kurulum', 'Pictures', 'Movies']) mk(path.join(HOMEDIR, d));
 const storage = path.join(HOMEDIR, 'Library', 'Application Support', 'Code', 'User', 'workspaceStorage');
-for (const [i, d] of ['Desktop/jev', 'Desktop/projeler/aiTinder'].entries()) {
+for (const [i, d] of ['Desktop/jev', 'Desktop/projeler/aiGarden'].entries()) {
   mk(path.join(storage, `ws${i}`));
   fs.writeFileSync(path.join(storage, `ws${i}`, 'workspace.json'), JSON.stringify({ folder: `file://${path.join(HOMEDIR, d)}` }));
 }

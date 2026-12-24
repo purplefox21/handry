@@ -7,6 +7,8 @@ import { HOME } from '../core/config.js';
 
 const STOP_FILE = path.join(HOME, 'STOP');
 const EXPIRES_MS = 10 * 60 * 1000;
+/** The reason of a flag that only ends one job ("vazgeç"), not everything. */
+export const CANCELLED = 'konuşma';
 
 export function requestStop(reason = 'kullanıcı') {
   fs.mkdirSync(HOME, { recursive: true });
@@ -15,6 +17,26 @@ export function requestStop(reason = 'kullanıcı') {
 
 export function clearStop() {
   fs.rmSync(STOP_FILE, { force: true });
+}
+
+/**
+ * A new request from the user means "go on": lifts the flag, so the tools work again. Not when the emergency stop
+ * was pressed at or after `since` (ms, when this request began): then false, and nothing should start.
+ */
+export function liftStop(since = Infinity) {
+  try {
+    const { at, reason } = JSON.parse(fs.readFileSync(STOP_FILE, 'utf-8'));
+    if (at >= since && reason !== CANCELLED) return false;
+  } catch {}
+  clearStop();
+  return true;
+}
+
+/** The job cancelled by voice or in the bar has ended: its flag goes too (a real emergency stop stays). */
+export function endCancel() {
+  try {
+    if (JSON.parse(fs.readFileSync(STOP_FILE, 'utf-8')).reason === CANCELLED) clearStop();
+  } catch {}
 }
 
 export function isStopped() {

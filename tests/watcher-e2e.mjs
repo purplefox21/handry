@@ -62,6 +62,8 @@ function rig({ replies = [], dialog = () => false, busy = () => false, stopFlag 
     : /1password/i.test(app) ? { pid: 8, app: '1Password 8', bundleId: 'com.1password.1password' }
     : /yok/i.test(app) ? null : { pid: 4242, app: app || 'Photo Booth', bundleId: 'com.apple.PhotoBooth' });
   d.appWindow = async () => (d.win ? { windowId: 77, app: 'Photo Booth', window: 'Photo Booth', bounds: { X: 0, Y: 0, Width: 800, Height: 600 } } : null);
+  d.held = { windowId: 77, app: 'Photo Booth', window: 'Photo Booth', bounds: { X: 0, Y: 0, Width: 800, Height: 600 }, onScreen: true };
+  d.heldWindow = async (pid, id) => (d.win && d.held && id === d.held.windowId ? d.held : null);
   d.running = async () => d.alive;
   d.frame = async () => { d.frames++; if (!d.same) d.frameN++; return { base64: Buffer.from(`frame-${d.frameN}`).toString('base64'), mimeType: 'image/jpeg', width: 768, height: 432, full: { buffer: Buffer.from(`FULL-${d.frameN}`) } }; };
   d.waitChange = ({ seconds }) => { d.waits++; return new Promise(res => d.pending.push({ res, seconds })); };
@@ -283,6 +285,20 @@ try {
     gone.d.fire('gone');
     await until(() => gone.service.count() === 0);
     out.window = gone.service.list()[0].endReason;
+    // another desktop / minimized: it pauses (once in the bar), stays, and looks again when the window is back
+    const away = rig();
+    await away.service.start({ app: 'Photo Booth', watch_for: 'x', minutes: 10 });
+    await until(() => away.d.pending.length === 1);
+    away.d.held.onScreen = false;
+    away.d.appWindow = async () => { throw new Error('the front window is not asked for while its own window lives'); };
+    away.d.fire('gone');
+    const t0 = away.clock;
+    await until(() => away.clock > t0 + 30_000);
+    const paused = away.service.count() === 1 && away.service.list()[0].paused && away.bars.filter(b => /duraklatıldı/.test(b)).length === 1 && away.looks.length === 1;
+    away.d.held.onScreen = true;
+    await until(() => away.looks.length === 2);
+    out.away = paused && away.service.count() === 1 && !away.service.list()[0].paused;
+    away.service.stop('all');
     const quit = rig();
     await quit.service.start({ app: 'Photo Booth', watch_for: 'x' });
     await until(() => quit.d.pending.length === 1);
@@ -292,7 +308,7 @@ try {
     await until(() => quit.service.count() === 0);
     out.app = quit.service.list()[0].endReason;
     const ended = [done, stop, time, looks, gone, quit].every(x => x.eyesStopped >= 1);
-    return { ok: out.done === 'done' && out.stop === 'stop' && out.time === 'time' && out.looks[0] === 'looks' && out.looks[1] === 2 && out.window === 'window' && out.app === 'app' && ended && done.said.join() === 'İndirme bitti' && done.bars.some(b => /bitti \(beklenen oldu\)/.test(b)), note: JSON.stringify(out) };
+    return { ok: out.done === 'done' && out.stop === 'stop' && out.time === 'time' && out.looks[0] === 'looks' && out.looks[1] === 2 && out.window === 'window' && out.away && out.app === 'app' && ended && done.said.join() === 'İndirme bitti' && done.bars.some(b => /bitti \(beklenen oldu\)/.test(b)), note: JSON.stringify(out) };
   });
 
   await check('Acil durdurma (⌥Esc / Durdur) izleyiciyi bitiriyor; sesle iptal edilen iş ("konuşma") ve başlamadan önceki durdurma bitirmiyor', async () => {

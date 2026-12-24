@@ -13,6 +13,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { ROOT } from '../../core/config.js';
 import { APP } from '../../core/brand.js';
 import { buildApp, APP_PATH, APP_SOURCES, APP_FRAMEWORKS, HELPERS, BUNDLE_ID, usageStrings } from './build.js';
+import { minifyTree } from './minify.js';
 
 /** The Node the app brings. Handry is developed on this major version. */
 const NODE_VERSION = 'v26.13.0';
@@ -28,7 +29,8 @@ export const DMG = path.join(ROOT, 'dist', `${APP.name}-${VERSION}.dmg`);
 
 /** What the server needs at run time. The Swift sources, tests and notes stay out. */
 const SERVER_FILES = ['core', 'hands', 'guard', 'brain', 'mcp', 'voice', 'recipes', 'appstore', 'docs', 'app/server.js', 'app/public', 'app/macos/build.js', 'app/macos/autostart.js', 'cli.js', 'package.json', 'handry.config.json', 'LICENSE.md', 'NOTICE', 'README.md', 'node_modules'];
-const LEFT_OUT = /(^|\/)(\.DS_Store|ax-helper|dialog|say-helper|\.bin|.*\.map|.*\.d\.ts|.*\.d\.mts|.*\.d\.cts)$/;
+// @mediapipe is only used on the experimental branch (hand gestures); 40 MB nobody would use.
+const LEFT_OUT = /(^|\/)(\.DS_Store|@mediapipe|ax-helper|dialog|say-helper|\.bin|.*\.map|.*\.d\.ts|.*\.d\.mts|.*\.d\.cts)$/;
 
 const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { stdio: 'pipe', ...opts });
 const say = (m) => console.log(m);
@@ -143,6 +145,8 @@ function buildBundle(identity) {
     fs.mkdirSync(path.dirname(to), { recursive: true });
     fs.cpSync(from, to, { recursive: true, filter: f => !LEFT_OUT.test(f) });
   }
+  const small = minifyTree(server);
+  say(`  Kod okunmaz hâle getirildi (${small.files} dosya, ${Math.round(small.before / 1024)} → ${Math.round(small.after / 1024)} KB)`);
 
   say('  Yardımcılar derleniyor…');
   const bin = path.join(server, 'bin');

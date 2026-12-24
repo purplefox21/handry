@@ -7,7 +7,7 @@
 //
 // What is sent: two plain GET requests with the User-Agent "Handry-update-check/1". No version, no id, no cookie,
 // no body. Redirects are followed only inside the same host (https). The files are small (size limit) and the
-// whole request has a short timeout. The setting `update.check` (config, Settings › Updates) turns the daily check
+// whole request has a short timeout. The setting `update.check` (config, Settings › General › Updates) turns the daily check
 // off; the menu's manual check always works. A development copy (not PACKAGED) checks only when asked.
 // The key pair is made once by `node notes/release-info.mjs --new-key` (see site/handry/README.md).
 import fs from 'node:fs';
@@ -286,9 +286,9 @@ export function updateState(now = Date.now()) {
 /** For `doctor`: what the update notice does in this copy. */
 export function doctorDetail() {
   if (!hasPublicKey()) return T("henüz kapalı (sürüm anahtarı konmadı); Handry güncelleme iddia etmez", "not on yet (no release key built in); Handry won't claim an update");
-  if (!checkEnabled()) return T('günlük denetim kapalı (Ayarlar › Güncelleme); menüden elle denetlenir', 'the daily check is off (Settings › Updates); check by hand from the menu');
+  if (!checkEnabled()) return T('günlük denetim kapalı (Ayarlar › Genel › Güncelleme); menüden elle denetlenir', 'the daily check is off (Settings › General › Updates); check by hand from the menu');
   if (!PACKAGED) return T('geliştirme kopyası, sadece istenince denetler', 'development copy, checks only when asked');
-  return T('günde bir kez denetler (imzalı; Ayarlar › Güncelleme)', 'checks once a day (signed; Settings › Updates)');
+  return T('günde bir kez denetler (imzalı; Ayarlar › Genel › Güncelleme)', 'checks once a day (signed; Settings › General › Updates)');
 }
 
 /** The words for a manual check's result. */

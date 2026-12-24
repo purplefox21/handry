@@ -82,9 +82,9 @@ await test('Hafıza: eski sohbetlerde arama ("dün ne konuşmuştuk"), bulunmaya
     entries: pairs.flatMap(([q, a], i) => [{ at: at + i * 100, role: 'user', text: q, source: 'bar' }, { at: at + i * 100 + 50, role: 'jevis', text: a, via: 'talk' }])
   }));
   mk(path.join(process.env.JEVIS_HOME, 'chats'));
-  chat('c1', Date.now() - day, [['aiTinder projesinde eşleşme ekranını yeniden tasarlayalım', 'Olur, kartları büyütelim.'], ['Spotify\'da lofi çal', 'Çalıyor.']]);
+  chat('c1', Date.now() - day, [['aiGarden projesinde eşleşme ekranını yeniden tasarlayalım', 'Olur, kartları büyütelim.'], ['Spotify\'da lofi çal', 'Çalıyor.']]);
   chat('c2', Date.now() - 3 * day, [['fatura klasörünü düzenle', 'Düzenledim.']]);
-  const r = memory.search('aiTinder eşleşme ekranı');
+  const r = memory.search('aiGarden eşleşme ekranı');
   ok(r.talk.length && /eşleşme/.test(r.talk[0].said), 'sohbet bulunamadı');
   ok(/dün/.test(r.talk[0].when), `ne zaman: ${r.talk[0].when}`);
   ok(memory.search('perfume flutter').facts.length === 1, 'bilgi bulunamadı');
@@ -204,7 +204,7 @@ await test('Konuşma: kesin kuralın bildiği komut modele gitmez; not hafızaya
     recall: () => memory.recentExchanges({ n: 16 })
   });
   const kinds = [];
-  for (const text of ['kopyala', 'aşağı kaydır', 'ben genelde gece çalışırım', 'aiTinder eşleşme ekranı için dün ne konuşmuştuk']) kinds.push((await talk.handle({ text, source: 'bar' })).kind);
+  for (const text of ['kopyala', 'aşağı kaydır', 'ben genelde gece çalışırım', 'aiGarden eşleşme ekranı için dün ne konuşmuştuk']) kinds.push((await talk.handle({ text, source: 'bar' })).kind);
   eq(kinds, ['fast', 'fast', 'say', 'say'], 'türler');
   eq(asked.length, 2, 'modele giden cümle sayısı');
   eq(jobs.map(j => j.decision.steps[0].decision.route), ['window_action', 'direction'], 'hızlı yol');
@@ -221,7 +221,7 @@ await test('Araçlar: memory_save / memory_search / memory_list / memory_forget'
   ok(/aklımda/.test(await say('memory_save', { text: 'Annesinin adı Ayşe' })), 'kayıt');
   ok(/Ayşe/.test(await say('memory_list', {})), 'liste');
   ok(/Ayşe/.test(await say('memory_search', { query: 'annesinin adı' })), 'arama');
-  ok(/eşleşme/.test(await say('memory_search', { query: 'aiTinder eşleşme' })), 'sohbet araması');
+  ok(/eşleşme/.test(await say('memory_search', { query: 'aiGarden eşleşme' })), 'sohbet araması');
   ok(/Unuttum/.test(await say('memory_forget', { what: 'Ayşe' })), 'unutma');
   ok(!/Ayşe/.test(await say('memory_list', {})), 'hâlâ duruyor');
   ok(/tutmuyorum/.test(await say('memory_save', { text: 'banka şifrem: 4421xx' })), 'şifre');

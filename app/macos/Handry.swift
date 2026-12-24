@@ -21,6 +21,7 @@ import WebKit
 import Carbon
 import AVFoundation
 import ServiceManagement
+import Speech
 
 let info = Bundle.main.infoDictionary ?? [:]
 let env = ProcessInfo.processInfo.environment
@@ -37,6 +38,7 @@ let BUNDLED_NODE: String? = {
 }()
 let ROOT = env["JEVIS_ROOT"] ?? BUNDLED_ROOT ?? info["JEVISRoot"] as? String ?? ""
 let NODE = env["JEVIS_NODE"] ?? BUNDLED_NODE ?? info["JEVISNode"] as? String ?? "/opt/homebrew/bin/node"
+let APP_VERSION = info["CFBundleShortVersionString"] as? String ?? ""
 let PORT = env["JEVIS_PORT"] ?? info["JEVISPort"] as? String ?? "4263"
 let HOME = FileManager.default.homeDirectoryForCurrentUser.path
 /// Links that lead to the current node and survive a Homebrew upgrade (the versioned folder NODE was built with does not).
@@ -85,7 +87,7 @@ let WAKE_LABEL = info["WakeLabel"] as? String ?? "Hey Handry"
 // Who made it (core/brand.js, via Info.plist).
 let CREDIT = info["HandryAuthor"] as? String ?? "Berat Olekli (purplefox)"
 let AUTHOR_URL = info["HandryAuthorURL"] as? String ?? "https://github.com/purplefox21"
-let REPO_URL = info["HandryRepoURL"] as? String ?? "https://github.com/purplefox21/handry"
+let REPO_URL = info["HandryRepoURL"] as? String ?? ""
 let LINKEDIN_URL = info["HandryLinkedInURL"] as? String ?? ""
 let BAR_WIDTH: CGFloat = 640
 let BAR_HEIGHT: CGFloat = 54
@@ -167,7 +169,7 @@ final class IslandView: NSView {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindowDelegate, WKScriptMessageHandler, NSMenuDelegate, NSMenuItemValidation {
+final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindowDelegate, WKScriptMessageHandler, NSMenuDelegate {
     var statusItem: NSStatusItem!
     var flashUntil = Date.distantPast // the ⛔ after an emergency stop stays a moment
     var fox: FoxPet?
@@ -186,35 +188,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
     var barClosingAt = Date.distantPast
     var barBusy = false
     var barReady = false
-    var wakeItems: [NSMenuItem] = []
     let listener = Listener()
     // Voice mode (always listening)
     var voiceItems: [NSMenuItem] = []
-    var voiceBarItems: [NSMenuItem] = []
     let modeFiles = ModeFiles()   // presets ("Mod"): the switches kept in files (Presets.swift)
     var voicePhrases: Set<Int> = []   // voice phrases meant for Handry, still being answered (the island works)
-    var silentMenuItems: [NSMenuItem] = []
     var showOnlyMenuItems: [NSMenuItem] = []
     let noAsk = NoAsk()   // "Sormadan Yap": ~/.jevis/no-ask.json, never kept across launches (NoAsk.swift)
     var noAskItems: [NSMenuItem] = []
     let voiceTalk = VoiceTalk(base: URL_BASE)
     var voiceModeOn = false
     let pointer = HandryPointer()   // Handry's own pointer while it uses the mouse (Cursor.swift)
+    let secondPointer = SecondPointer()   // … and the one in a window behind, while it works in the background
     let userTouch = UserTouch()     // "Ben dokununca dur": the user's own mouse and keys end Handry's input (Touch.swift)
-    var yieldItems: [NSMenuItem] = []
     let screenWatch = ScreenWatch()   // "Ekranı İzle": the setting in ~/.jevis/watch.json (Watch.swift)
     var talkDefaults: [String: Any] = [:]   // the bar's brain / model / fast-path choice
     var partialSentAt = Date.distantPast
-    var partialWaiting: String?
+    var partialWaiting: DispatchWorkItem?   // the newest live words, sent when their turn comes
     var server: Process?
     var hotKeys: [EventHotKeyRef?] = []
     var quitting = false
+    var olderServer = false // an older Handry's server holds the port
     var relaunching = false
     var restarts: [Date] = []
+    // Getting started (Startup.swift)
+    let freezeWatch = FreezeWatch()
+    let mainKeeper = PageKeeper("window")
+    let barKeeper = PageKeeper("bar")
+    var loadTurn = 0   // a newer start makes the older one's answer count for nothing
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Don't Ask is off at every start: asking before risky actions is the default
         noAsk.set(false)
+        StartupLog.begin()
+        freezeWatch.start()
+        if !quitOtherCopies() { return }
         if moveToApplicationsIfNeeded() { return }
         UserDefaults.standard.register(defaults: ["heyJev": true])
         buildMainMenu()
@@ -226,6 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         watchTimers()
         watchLanguage()
         registerHotKeys()
+        StartupLog.note("windows and menus ready")
         makeFox()
         overlay = Overlay()
         overlay?.onNotchClick = { [weak self] in self?.notchClicked() }
@@ -238,26 +247,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         pen?.onFinish = { [weak self] _ in self?.askAboutDrawing() }
         watchActivity()
         pointer.start()
+        secondPointer.start()
         userTouch.start()
         // a preset asked for by voice or typing (core/presets.js)
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             guard let self, let preset = self.modeFiles.takeRequest() else { return }
             self.applyPreset(preset)
         }
-        // Not over a full-screen app (a game): the bar would take its keyboard.
-        if !NSScreen.screens.contains(where: { s in visibleWindows().contains { $0.frame.equalTo(s.frame) && $0.pid == NSWorkspace.shared.frontmostApplication?.processIdentifier } }) {
+        // Not over a full-screen app (a game): the bar would take its keyboard. Nor on the first launch: the setup page
+        // comes then, and nothing should be in front of it.
+        if !setupPending, !NSScreen.screens.contains(where: { s in visibleWindows().contains { $0.frame.equalTo(s.frame) && $0.pid == NSWorkspace.shared.frontmostApplication?.processIdentifier } }) {
             showBar(mode: "type")
         }
         loadWhenReady()
-        // First launch, or something the app needs is missing: the permissions window.
+        // First launch: the setup page in the big window (your AI, permissions, other apps). Later, when something the
+        // app needs is missing: the permissions window.
+        if setupPending { showWindow() }
+        StartupLog.note("launched, setup \(setupPending ? "pending" : "done")")
         permissions.restart = { [weak self] in self?.relaunch() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             self?.permissions.checkNeeded { missing in
-                guard let self else { return }
-                if !UserDefaults.standard.bool(forKey: "permissionsShown") || missing {
-                    UserDefaults.standard.set(true, forKey: "permissionsShown")
-                    self.permissions.show()
-                }
+                guard let self, missing, !self.setupPending else { return }
+                self.permissions.show()
             }
         }
     }
@@ -267,6 +278,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         // nothing listens once the app is gone (it comes back on at the next launch: UserDefaults keeps the choice)
         if voiceModeOn { writeVoiceModeFile(false) }
         pointer.stop()   // the system cursor is never left hidden
+        secondPointer.stop()
         userTouch.stop()
         noAsk.set(false)
         server?.terminate()
@@ -290,6 +302,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         <b style="color:#f5f5f7;font-weight:500">\(L("\(APP_NAME) başlıyor…", "\(APP_NAME) is starting…"))</b> \(L("macOS bir izin soruyorsa <b>İzin Ver</b>'e bas.", "If macOS asks for a permission, click <b>Allow</b>."))</body>
         """
         barReady = false
+        loadTurn += 1
+        let turn = loadTurn
+        mainKeeper.forget()
+        barKeeper.forget()
         barWeb.loadHTMLString(waiting, baseURL: nil)
         webView.loadHTMLString("""
         <meta name="color-scheme" content="light dark">
@@ -297,21 +313,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         <div><h2 style="color:CanvasText;font-weight:600">\(L("\(APP_NAME) başlıyor…", "\(APP_NAME) is starting…"))</h2>
         <p>\(L("macOS bir izin soruyorsa (ör. Masaüstü klasörü) <b>İzin Ver</b>'e bas.", "If macOS asks for a permission (the Desktop folder, for example), click <b>Allow</b>."))</p></div></body>
         """, baseURL: nil)
-        startServer { [weak self] ok in
-            guard let self else { return }
-            if ok {
-                if holdsProject("Desktop") { folderAsked("Desktop") }
-                self.webView.load(URLRequest(url: URL(string: URL_BASE)!))
-                self.barWeb.load(URLRequest(url: URL(string: URL_BASE + "bar.html")!))
-            } else {
-                self.webView.loadHTMLString("<meta name='color-scheme' content='light dark'><body style='font:15px -apple-system;padding:2em'>" + L(
-                    "<h2>\(APP_NAME) sunucusu başlamadı</h2><p>Kayıt: ~/.jevis/logs/app-server.log</p><p>Menüden \(APP_NAME) › Sunucuyu Yeniden Başlat'ı dene.</p>",
-                    "<h2>\(APP_NAME)'s server didn't start</h2><p>Log: ~/.jevis/logs/app-server.log</p><p>Try \(APP_NAME) › Restart Server in the menu.</p>") + "</body>", baseURL: nil)
-                self.barWeb.loadHTMLString("<meta name='color-scheme' content='light dark'><body style='font:14px -apple-system;margin:0;padding:18px;color:#e5383b;background:transparent'>" + L(
-                    "\(APP_NAME) sunucusu başlamadı. Menüden “Sunucuyu Yeniden Başlat”ı dene.",
-                    "\(APP_NAME)'s server didn't start. Try “Restart Server” in the menu.") + "</body>", baseURL: nil)
+        // Never a silent wait: after 8 s the page counts, after 25 s it says what is wrong (the app goes on trying).
+        for s in stride(from: 8, through: 24, by: 1) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(s)) { [weak self] in
+                guard let self, self.loadTurn == turn else { return }
+                self.webView.evaluateJavaScript("(() => { const p = document.querySelector('p'); if (p) p.textContent = '\(L("Biraz uzun sürüyor", "This is taking a while"))… \(s) s' })()")
             }
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
+            guard let self, self.loadTurn == turn else { return }
+            self.showProblem(L("Sunucu 25 saniyedir cevap vermiyor.", "The server hasn't answered for 25 seconds."))
+        }
+        startServer { [weak self] ok in
+            guard let self, self.loadTurn == turn else { return }
+            StartupLog.note("server: \(ok ? "answers" : self.olderServer ? "an older one holds the port" : "did not start")")
+            self.loadTurn += 1   // done waiting
+            if ok {
+                if holdsProject("Desktop") { folderAsked("Desktop") }
+                self.mainKeeper.load(URLRequest(url: URL(string: URL_BASE + (self.setupPending ? "setup.html" : ""))!), in: self.webView)
+                self.barKeeper.load(URLRequest(url: URL(string: URL_BASE + "bar.html")!), in: self.barWeb)
+            } else if self.olderServer {
+                let text = L("<b>Eski bir \(APP_NAME) hâlâ çalışıyor</b>, bu yüzden yenisi başlayamadı. Mac'i yeniden başlat, sonra bu kopyayı aç.",
+                             "<b>An older \(APP_NAME) is still running</b>, so the new one couldn't start. Restart the Mac, then open this copy.")
+                self.webView.loadHTMLString("<meta name='color-scheme' content='light dark'><body style='font:15px -apple-system;padding:2em'>\(text)</body>", baseURL: nil)
+                self.barWeb.loadHTMLString("<meta name='color-scheme' content='dark'><body style='font:14px -apple-system;margin:0;padding:18px;color:#f5f5f7;background:transparent'>\(text)</body>", baseURL: nil)
+            } else {
+                self.showProblem(L("Sunucu başlamadı.", "The server didn't start."))
+                self.barWeb.loadHTMLString("<meta name='color-scheme' content='light dark'><body style='font:14px -apple-system;margin:0;padding:18px;color:#e5383b;background:transparent'>" + L(
+                    "\(APP_NAME) sunucusu başlamadı. Menü çubuğundaki simge › Yardım › “Sunucuyu Yeniden Başlat”ı dene.",
+                    "\(APP_NAME)'s server didn't start. Try the menu bar icon › Help › “Restart Server”.") + "</body>", baseURL: nil)
+            }
+        }
+    }
+
+    /// The window says what went wrong, with the last lines of the server's log, "try again" and "copy report".
+    func showProblem(_ why: String) {
+        StartupLog.note("problem shown: \(why)")
+        mainKeeper.forget()
+        let log = ((try? String(contentsOfFile: "\(StartupLog.dir)/app-server.log", encoding: .utf8)) ?? "")
+            .split(separator: "\n").suffix(4).joined(separator: "\n").replacingOccurrences(of: HOME, with: "~")
+        webView.loadHTMLString(problemPage(L("\(APP_NAME) açılamadı", "\(APP_NAME) couldn't open"), htmlEscaped(why + (log.isEmpty ? "" : "\n\n" + String(log.suffix(700))))), baseURL: nil)
+        showWindow()
+    }
+
+    @objc func copyReport() {
+        let report = problemReport()
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(report, forType: .string)
     }
 
     // MARK: Main menu (shown at the top of the screen while Handry is in front)
@@ -322,26 +370,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         let appMenu = NSMenu(title: APP_NAME)
         appMenu.addItem(item(L("\(APP_NAME) Hakkında", "About \(APP_NAME)"), #selector(showAbout)))
         appMenu.addItem(item(L("Güncellemeleri Denetle…", "Check for Updates…"), #selector(checkForUpdates)))
-        if !LINKEDIN_URL.isEmpty { appMenu.addItem(item(L("purplefox'u LinkedIn'de Takip Et", "Follow purplefox on LinkedIn"), #selector(openLinkedIn))) }
+        appMenu.addItem(.separator())
+        appMenu.addItem(settingsItem())
+        appMenu.addItem(item(L("Kurulum…", "Setup…"), #selector(openSetup)))
+        appMenu.addItem(item(L("İzinler…", "Permissions…"), #selector(checkPermissions)))
         appMenu.addItem(.separator())
         appMenu.addItem(modeMenuItem())
-        appMenu.addItem(.separator())
-        appMenu.addItem(item(L("\(APP_NAME) Çubuğu   ⌥Space", "\(APP_NAME) Bar   ⌥Space"), #selector(toggleBar)))
-        appMenu.addItem(item(L("Büyük Pencere", "\(APP_NAME) Window"), #selector(openWindow)))
-        appMenu.addItem(penItem())
-        appMenu.addItem(wakeItem())
-        appMenu.addItem(voiceItem())
-        appMenu.addItem(noAskItem())
-        appMenu.addItem(detailsMenuItem([voiceBarItem(), silentItem(), showOnlyItem()]))
-        appMenu.addItem(.separator())
         appMenu.addItem(item(L("Rehber", "Guide"), #selector(openGuide)))
-        appMenu.addItem(item(L("İzinler…", "Permissions…"), #selector(checkPermissions)))
-        appMenu.addItem(loginMenuItem())
-        appMenu.addItem(languageMenuItem())
-        appMenu.addItem(item(L("Sunucuyu Yeniden Başlat", "Restart Server"), #selector(restartServer)))
-        appMenu.addItem(item(L("Tarayıcıda Aç", "Open in Browser"), #selector(openInBrowser)))
-        appMenu.addItem(.separator())
-        appMenu.addItem(item(L("⛔ Acil Durdur   ⌥Esc", "⛔ Emergency Stop   ⌥Esc"), #selector(emergencyStop)))
         appMenu.addItem(.separator())
         appMenu.addItem(NSMenuItem(title: L("\(APP_ACC) Gizle", "Hide \(APP_NAME)"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"))
         appMenu.addItem(NSMenuItem(title: L("\(APP_ABL) Çık", "Quit \(APP_NAME)"), action: #selector(quit), keyEquivalent: "q"))
@@ -390,29 +425,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         let menu = NSMenu()
         menu.delegate = self // the timers are put at the top each time it opens
         menu.addItem(modeMenuItem())
-        menu.addItem(.separator())
-        menu.addItem(item(L("\(APP_NAME) Çubuğu   ⌥Space", "\(APP_NAME) Bar   ⌥Space"), #selector(toggleBar)))
-        menu.addItem(item(L("Büyük Pencere", "\(APP_NAME) Window"), #selector(openWindow)))
-        menu.addItem(wakeItem())
         menu.addItem(voiceItem())
-        menu.addItem(noAskItem())
-        menu.addItem(item(L("Bas-Konuş   ⌥⇧Space (basılı tut)", "Push to Talk   ⌥⇧Space (hold)"), #selector(toggleBar)))
+        menu.addItem(watchItem())
+        menu.addItem(.separator())
+        menu.addItem(backgroundItem())
+        menu.addItem(yieldItem())
+        menu.addItem(silentItem())
+        menu.addItem(watcherMenuItem())
+        menu.addItem(.separator())
+        let bar = item(L("\(APP_NAME) Çubuğu   ⌥Space", "\(APP_NAME) Bar   ⌥Space"), #selector(toggleBar))
+        bar.toolTip = L("Yazmak için ⌥Space; konuşmak için ⌥⇧Space'i basılı tut.", "⌥Space to type; hold ⌥⇧Space to talk.")
+        menu.addItem(bar)
         menu.addItem(penItem())
+        menu.addItem(item(L("Büyük Pencere", "\(APP_NAME) Window"), #selector(openWindow)))
+        menu.addItem(.separator())
+        menu.addItem(settingsItem())
+        menu.addItem(helpMenuItem())
+        menu.addItem(.separator())
         menu.addItem(item(L("⛔ Acil Durdur   ⌥Esc", "⛔ Emergency Stop   ⌥Esc"), #selector(emergencyStop)))
-        menu.addItem(.separator())
-        // the single switches the modes set, and the look
-        menu.addItem(detailsMenuItem([voiceBarItem(), silentItem(), showOnlyItem(), watchMenuItem(), cursorMenuItem(), .separator(), islandMenuItem(), foxMenuItem()]))
-        menu.addItem(.separator())
-        menu.addItem(item(L("Tarayıcıda Aç", "Open in Browser"), #selector(openInBrowser)))
-        menu.addItem(item(L("Rehber", "Guide"), #selector(openGuide)))
-        menu.addItem(item(L("İzinler…", "Permissions…"), #selector(checkPermissions)))
-        menu.addItem(loginMenuItem())
-        menu.addItem(languageMenuItem())
-        menu.addItem(item(L("Sunucuyu Yeniden Başlat", "Restart Server"), #selector(restartServer)))
-        menu.addItem(.separator())
-        if !LINKEDIN_URL.isEmpty { menu.addItem(item(L("purplefox'u LinkedIn'de Takip Et", "Follow purplefox on LinkedIn"), #selector(openLinkedIn))) }
-        menu.addItem(item(L("\(APP_NAME) Hakkında", "About \(APP_NAME)"), #selector(showAbout)))
-        menu.addItem(item(L("Güncellemeleri Denetle…", "Check for Updates…"), #selector(checkForUpdates)))
         menu.addItem(item(L("\(APP_ABL) Çık", "Quit \(APP_NAME)"), #selector(quit)))
         statusItem.menu = menu
     }
@@ -423,11 +453,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         return i
     }
 
-    func wakeItem() -> NSMenuItem {
-        let i = item(L("“\(WAKE_LABEL)” ile Dinle", "Listen for “\(WAKE_LABEL)”"), #selector(toggleWake))
-        i.state = UserDefaults.standard.bool(forKey: "heyJev") ? .on : .off
-        wakeItems.append(i)
+    /// Every single switch is in the window's Settings (settings.js); the menu has the ones flipped while working.
+    func settingsItem() -> NSMenuItem {
+        let i = item(L("Ayarlar…", "Settings…"), #selector(openSettingsPanel))
+        i.keyEquivalent = ","
         return i
+    }
+
+    @objc func openSettingsPanel() { showPanel("window.handrySettings.open()", settings: "") }
+
+    /// Runs one of the chat page's own functions; another page in the window (setup, an error): goes there first.
+    func showPanel(_ call: String, settings pane: String) {
+        showWindow()
+        webView.evaluateJavaScript("window.handrySettings ? void \(call) : void (location.href = '/?settings=\(pane.isEmpty ? "general" : pane)')")
+    }
+
+    func helpMenuItem() -> NSMenuItem {
+        let root = NSMenuItem(title: L("Yardım", "Help"), action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        menu.addItem(item(L("Rehber", "Guide"), #selector(openGuide)))
+        menu.addItem(item(L("Kurulum…", "Setup…"), #selector(openSetup)))
+        menu.addItem(item(L("İzinler…", "Permissions…"), #selector(checkPermissions)))
+        menu.addItem(item(L("Güncellemeleri Denetle…", "Check for Updates…"), #selector(checkForUpdates)))
+        menu.addItem(.separator())
+        menu.addItem(item(L("Sunucuyu Yeniden Başlat", "Restart Server"), #selector(restartServer)))
+        menu.addItem(item(L("Sorun Raporunu Kopyala", "Copy Problem Report"), #selector(copyReport)))
+        menu.addItem(.separator())
+        if !LINKEDIN_URL.isEmpty { menu.addItem(item(L("purplefox'u LinkedIn'de Takip Et", "Follow purplefox on LinkedIn"), #selector(openLinkedIn))) }
+        menu.addItem(item(L("\(APP_NAME) Hakkında", "About \(APP_NAME)"), #selector(showAbout)))
+        root.submenu = menu
+        return root
     }
 
     // MARK: The pet on the screen (the hand or the fox)
@@ -490,63 +545,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
 
     @objc func foxSleep() { fox?.sleepNow() }
 
-    /// The island at the notch that shows what Handry is doing: always there, only while it works, or never.
-    /// Drawings stay either way.
-    func islandMenuItem() -> NSMenuItem {
-        let root = NSMenuItem(title: L("Çentikteki Ada", "Island at the Notch"), action: nil, keyEquivalent: "")
-        let menu = NSMenu()
-        menu.delegate = self
-        let mode = overlay?.islandMode ?? "always"
-        for (value, title) in [("always", L("Hep", "Always")), ("working", L("Sadece çalışırken", "Only while working")), ("never", L("Hiç", "Never"))] {
-            let choice = item(title, #selector(chooseIsland(_:)))
-            choice.representedObject = value
-            choice.tag = 915
-            choice.state = value == mode ? .on : .off
-            menu.addItem(choice)
-        }
-        root.submenu = menu
-        return root
-    }
-
-    @objc func chooseIsland(_ sender: NSMenuItem) {
-        guard let value = sender.representedObject as? String else { return }
-        overlay?.islandMode = value
-    }
-
-    /// Handry's pointer: off, while Handry uses the mouse, or always; and its size.
-    func cursorMenuItem() -> NSMenuItem {
-        let root = NSMenuItem(title: L("Handry İmleci", "Handry Pointer"), action: nil, keyEquivalent: "")
-        let menu = NSMenu()
-        menu.delegate = self
-        for (value, title) in [("off", L("Kapalı", "Off")), ("mouse", L("Handry fareyi kullanırken", "While Handry uses the mouse")), ("always", L("Hep", "Always"))] {
-            let choice = item(title, #selector(chooseCursorMode(_:)))
-            choice.representedObject = value
-            choice.tag = 916
-            choice.state = value == pointer.mode ? .on : .off
-            menu.addItem(choice)
-        }
-        menu.addItem(.separator())
-        for (value, title) in zip(HandryPointer.sizes, [L("Orta", "Medium"), L("Büyük", "Large"), L("Çok büyük", "Very large")]) {
-            let choice = item(title, #selector(chooseCursorSize(_:)))
-            choice.representedObject = value
-            choice.tag = 917
-            choice.state = abs(Double(pointer.scale) - value) < 0.01 ? .on : .off
-            menu.addItem(choice)
-        }
-        root.submenu = menu
-        return root
-    }
-
-    @objc func chooseCursorMode(_ sender: NSMenuItem) {
-        guard let value = sender.representedObject as? String else { return }
-        pointer.choose(mode: value)
-    }
-
-    @objc func chooseCursorSize(_ sender: NSMenuItem) {
-        guard let value = sender.representedObject as? Double else { return }
-        pointer.choose(scale: value)
-    }
-
     // MARK: Modes (presets, Presets.swift)
 
     /// The switches now (voice mode: the app's own state).
@@ -567,23 +565,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
             menu.addItem(choice)
         }
         let custom = NSMenuItem(title: L("Özel", "Custom"), action: nil, keyEquivalent: "")
-        custom.toolTip = L("Ayrıntılı ayarlarda tek tek seçilenler; dört moddan hiçbirine uymuyor.", "Switches set one by one in Detailed settings; they match none of the four modes.")
+        custom.toolTip = L("Ayarlar'da tek tek seçilenler; dört moddan hiçbirine uymuyor.", "Switches set one by one in Settings; they match none of the four modes.")
         custom.tag = 924
         custom.state = now == nil ? .on : .off
         custom.isHidden = now != nil
         menu.addItem(custom)
-        root.submenu = menu
-        return root
-    }
-
-    /// The single switches, under one submenu (its own delegate, so their checkmarks are refreshed when it opens).
-    func detailsMenuItem(_ items: [NSMenuItem]) -> NSMenuItem {
-        let root = NSMenuItem(title: L("Ayrıntılı ayarlar", "Detailed settings"), action: nil, keyEquivalent: "")
-        let menu = NSMenu()
-        menu.delegate = self
-        var all = items
-        all.insert(yieldItem(), at: min(3, all.count)) // "Ben dokununca dur" sits after the first three switches, in both menus
-        all.forEach { menu.addItem($0) }
+        menu.addItem(.separator())
+        menu.addItem(showOnlyItem())
+        menu.addItem(noAskItem()) // only here: the Settings page has no switch for it
         root.submenu = menu
         return root
     }
@@ -620,52 +609,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         return L("Mod: Özel", "Mode: Custom")
     }
 
-    /// Watching the screen (the server reads it): on or off, and how often; auto goes by the task.
-    func watchMenuItem() -> NSMenuItem {
-        let root = NSMenuItem(title: L("Ekranı İzle", "Watch the Screen"), action: nil, keyEquivalent: "")
+    /// Watching the screen (the server reads it). How often: Settings › Ekran.
+    func watchItem() -> NSMenuItem {
+        let i = item(L("Ekranı İzle", "Watch the Screen"), #selector(toggleWatch))
+        i.image = NSImage(systemSymbolName: "eye", accessibilityDescription: L("Ekranı İzle", "Watch the Screen"))
+        i.state = screenWatch.refresh().on ? .on : .off
+        i.tag = 919
+        return i
+    }
+
+    // MARK: The switches flipped while working (Settings has them too, with their pictures)
+
+    /// One switch in the menu: its symbol, one sentence when the mouse rests on it; menuNeedsUpdate sets its check.
+    func quickSwitch(_ title: String, _ symbol: String, _ tip: String, _ action: Selector, tag: Int) -> NSMenuItem {
+        let i = item(title, action)
+        i.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+        i.toolTip = tip
+        i.tag = tag
+        return i
+    }
+
+    func backgroundItem() -> NSMenuItem {
+        quickSwitch(L("Ben Çalışırken Arkada Çalış", "Work in the Background While I Work"), "cursorarrow.motionlines",
+                    L("İşini arkadaki uygulamada yapar; fareni, klavyeni ve pencereni almaz. Nerede çalıştığını mor imleç gösterir.",
+                      "Does its job in an app behind yours, without taking your mouse, keyboard or window. A purple pointer shows where."),
+                    #selector(toggleBackground), tag: 927)
+    }
+    @objc func toggleBackground() { modeFiles.writeBackground(!modeFiles.background) }
+
+    func yieldItem() -> NSMenuItem {
+        quickSwitch(L("Ben Dokununca Dur", "Stop When I Touch It"), "hand.raised",
+                    L("\(APP_NAME) fareyi ya da klavyeyi kullanırken dokunursan hemen bırakır.",
+                      "If you touch the mouse or keyboard while \(APP_NAME) is using them, it lets go at once."),
+                    #selector(toggleYield), tag: 928)
+    }
+    @objc func toggleYield() { userTouch.setEnabled(!userTouch.isEnabled) }
+
+    func silentItem() -> NSMenuItem {
+        quickSwitch(L("Sessiz Mod", "Silent Mode"), "speaker.slash",
+                    L("Konuşmaz, cevabı ekrana yazar.", "Doesn't speak; writes its answers on the screen."),
+                    #selector(toggleSilent), tag: 929)
+    }
+    @objc func toggleSilent() { setSilentMode(!silentModeOn) }
+
+    /// "“Şunu İzle” İşleri ▸": how the watcher looks (core/watcher.js reads it on every look).
+    func watcherMenuItem() -> NSMenuItem {
+        let title = L("“Şunu İzle” İşleri", "“Watch This” Jobs")
+        let root = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        root.image = NSImage(systemSymbolName: "binoculars", accessibilityDescription: title)
         let menu = NSMenu()
         menu.delegate = self
-        let now = screenWatch.refresh()
-        let on = item(L("Açık", "On"), #selector(toggleWatch))
-        on.tag = 919
-        on.state = now.on ? .on : .off
-        menu.addItem(on)
-        menu.addItem(.separator())
-        // 0 stands for auto
-        for value in [0] + ScreenWatch.rates {
-            let title = value == 0 ? L("Oto (işe göre)", "Auto (by task)") : L("Dakikada \(value)", "\(value) a minute")
-            let choice = item(title, #selector(chooseWatchRate(_:)))
-            choice.representedObject = value
-            choice.tag = 920
-            choice.state = (now.perMinute ?? 0) == value ? .on : .off
+        for (id, name) in [("off", L("Kapalı", "Off")), ("saver", L("Tasarruflu", "Saver")), ("fast", L("Hızlı (kısa anları da yakalar)", "Fast (catches short moments too)"))] {
+            let choice = item(name, #selector(chooseWatcher(_:)))
+            choice.representedObject = id
+            choice.tag = 930
             menu.addItem(choice)
         }
         root.submenu = menu
         return root
     }
+    @objc func chooseWatcher(_ sender: NSMenuItem) { if let id = sender.representedObject as? String { modeFiles.writeWatcher(id) } }
 
     @objc func toggleWatch() {
         let on = !screenWatch.refresh().on
         if on, !watchConsent() { return }
         screenWatch.write(on: on)
         updateStatusTitle()
-    }
-
-    /// Only while watching is on (the rates are greyed out while it is off; validateMenuItem).
-    @objc func chooseWatchRate(_ sender: NSMenuItem) {
-        guard let value = sender.representedObject as? Int, screenWatch.refresh().on else { return }
-        screenWatch.write(perMinute: .some(value == 0 ? nil : value))
-        updateStatusTitle()
-    }
-
-    /// Greyed out (the checkmark stays on what is stored, so the user sees what it will be): the watch rates while
-    /// watching is off, the pointer's sizes while it is off.
-    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        switch menuItem.tag {
-        case 920: return screenWatch.refresh().on
-        case 917: return pointer.mode != "off"
-        default: return true
-        }
     }
 
     /// What watching the screen reads, said plainly the first time it is turned on from the menu.
@@ -687,6 +696,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
     /// The other pet: the old one leaves the screen, the new one comes out where the old one was.
     @objc func choosePet(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String, id != pet.id else { return }
+        setPet(id)
+    }
+
+    func setPet(_ id: String) {
+        guard Self.pets.contains(where: { $0.id == id }) else { return }
         fox?.retire()
         UserDefaults.standard.set(id, forKey: "pet")
         UserDefaults.standard.set(false, forKey: "foxHidden")
@@ -782,15 +796,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         for entry in menu.items where entry.tag == 912 { entry.state = entry.representedObject as? String == pet.id ? .on : .off }
         for entry in menu.items where entry.tag == 913 { entry.title = petMenuTitle }
         for entry in menu.items where entry.tag == 911 { entry.state = abs(Double(fox?.scale ?? 0) - (entry.representedObject as? Double ?? -1)) < 0.01 ? .on : .off }
-        // the language can also have been changed in the window's Settings
-        for entry in menu.items where entry.tag == 915 { entry.state = entry.representedObject as? String == overlay?.islandMode ? .on : .off }
-        // cursor.json can also have been written by the server (voice commands)
-        for entry in menu.items where entry.tag == 916 { entry.state = entry.representedObject as? String == pointer.mode ? .on : .off }
-        // silent.json can also have been written by the server ("sessiz mod aç")
-        for entry in menu.items where entry.tag == 918 { entry.state = silentModeOn ? .on : .off }
         // show-only.json can also have been written by the server ("sadece göster")
         for entry in menu.items where entry.tag == 926 { entry.state = showOnlyModeOn ? .on : .off }
-        for entry in menu.items where entry.tag == 927 { entry.state = userTouch.isEnabled ? .on : .off } // the file can be changed by hand or by config
         for entry in menu.items where entry.tag == 921 { entry.state = noAsk.isOn ? .on : .off }
         // the mode, worked out from the real switches each time
         if menu.items.contains(where: { $0.tag == 923 }) {
@@ -798,17 +805,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
             for entry in menu.items where entry.tag == 923 { entry.state = entry.representedObject as? String == now?.rawValue ? .on : .off }
             for entry in menu.items where entry.tag == 924 { entry.state = now == nil ? .on : .off; entry.isHidden = now != nil }
         }
-        for entry in menu.items where entry.tag == 917 { entry.state = abs(Double(pointer.scale) - (entry.representedObject as? Double ?? -1)) < 0.01 ? .on : .off }
         // watch.json can also have been written by the server ("ekranı izle", "dakikada 60 bak")
-        if menu.items.contains(where: { $0.tag == 919 || $0.tag == 920 }) {
-            let watch = screenWatch.refresh()
-            for entry in menu.items where entry.tag == 919 { entry.state = watch.on ? .on : .off }
-            for entry in menu.items where entry.tag == 920 { entry.state = (watch.perMinute ?? 0) == entry.representedObject as? Int ? .on : .off }
-        }
-        if menu.items.contains(where: { $0.tag == 914 }) {
-            let setting = languageSetting()
-            for entry in menu.items where entry.tag == 914 { entry.state = entry.representedObject as? String == setting ? .on : .off }
-        }
+        for entry in menu.items where entry.tag == 919 { entry.state = screenWatch.refresh().on ? .on : .off }
+        // these too: Settings, the server or a voice command can have written their files
+        for entry in menu.items where entry.tag == 927 { entry.state = modeFiles.background ? .on : .off }
+        for entry in menu.items where entry.tag == 928 { entry.state = userTouch.isEnabled ? .on : .off }
+        for entry in menu.items where entry.tag == 929 { entry.state = silentModeOn ? .on : .off }
+        for entry in menu.items where entry.tag == 930 { entry.state = entry.representedObject as? String == modeFiles.watcher ? .on : .off }
         guard menu === statusItem.menu else { return }
         for old in menu.items where old.tag == 900 { menu.removeItem(old) }
         let jobs = readTimers()
@@ -878,12 +881,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         let config = WKWebViewConfiguration()
         // the page's own background goes, so the glass shows (style.css: html.native)
         config.userContentController.addUserScript(WKUserScript(source: "document.documentElement.classList.add('native')", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        config.userContentController.add(self, name: "setup")   // the setup page (setup.js): permissions, restart, done
         let frame = NSRect(x: 0, y: 0, width: 920, height: 760)
         let titleBar: CGFloat = 28
         webView = WKWebView(frame: NSRect(x: 0, y: 0, width: frame.width, height: frame.height - titleBar), configuration: config)
         webView.setValue(false, forKey: "drawsBackground")
         webView.autoresizingMask = [.width, .height]
         webView.uiDelegate = self
+        webView.navigationDelegate = mainKeeper
+        mainKeeper.gaveUp = { [weak self] why in self?.showProblem(L("Pencerenin sayfası açılamadı", "The window's page couldn't open") + ": " + why) }
         let glass = NSVisualEffectView(frame: frame)
         glass.material = .sidebar
         glass.blendingMode = .behindWindow
@@ -951,6 +957,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         barWeb = WKWebView(frame: NSRect(x: 0, y: 0, width: BAR_WIDTH, height: BAR_HEIGHT), configuration: config)
         barWeb.setValue(false, forKey: "drawsBackground")
         barWeb.uiDelegate = self
+        barWeb.navigationDelegate = barKeeper
         island = IslandView(page: barWeb)
         bar = BarPanel(contentRect: island.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         bar.contentView = island
@@ -1060,6 +1067,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
+        if message.name == "setup" { return setupMessage(type, body, from: message.frameInfo) }
         switch type {
         case "height":
             guard let h = body["value"] as? Double, h > 20 else { return }
@@ -1096,8 +1104,136 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         }
     }
 
+    // MARK: Setup page (app/public/setup.html)
+
+    /// The first launch isn't over until the setup page was finished or put off ("Sonra tamamla"). Someone who had
+    /// Handry before this page (the permissions window was shown to them) isn't sent through it.
+    var setupPending: Bool { !UserDefaults.standard.bool(forKey: "setupDone") && !UserDefaults.standard.bool(forKey: "permissionsShown") }
+
+    /// Only Handry's own page, on its own server, may ask; and all it can do is bring up macOS's own questions.
+    func setupMessage(_ type: String, _ body: [String: Any], from frame: WKFrameInfo) {
+        // the app's own problem page (no address): two harmless buttons
+        if type == "boot", frame.isMainFrame, frame.securityOrigin.host.isEmpty {
+            if body["value"] as? String == "report" { copyReport() } else { restarts = []; restartServer() }
+            return
+        }
+        guard frame.isMainFrame, ["127.0.0.1", "localhost"].contains(frame.securityOrigin.host) else { return }
+        let row = (body["id"] as? String).flatMap { id in permissions.model.rows.first { $0.id == id && $0.group != .onDemand } }
+        switch type {
+        case "watchPermissions":
+            setupTimer?.invalidate()
+            setupTimer = nil
+            guard body["value"] as? Bool == true else { return }
+            sendPermissions()
+            setupTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.sendPermissions() }
+        case "askPermission": if let row { permissions.model.ask(row) }
+        case "resetPermission": if let row { permissions.model.reset(row) }
+        case "openAccessibility": openSettings("Privacy_Accessibility")
+        // Settings (settings.js): the switches as they are, one changed, a few actions. Later in the run loop: a note
+        // (NSAlert) must not hold the web view's message.
+        case "switches": sendSwitches()
+        case "set":
+            guard let name = body["name"] as? String, let value = body["value"] else { return }
+            DispatchQueue.main.async { [weak self] in
+                self?.setSwitch(name, value)
+                self?.sendSwitches()
+            }
+        case "do":
+            let name = body["name"] as? String
+            DispatchQueue.main.async { [weak self] in
+                switch name {
+                case "permissions": self?.checkPermissions()
+                case "restartServer": self?.restartServer()
+                case "openInBrowser": self?.openInBrowser()
+                default: break
+                }
+            }
+        case "restart": relaunch()
+        // The chat page: no AI is connected and the setup was never finished. An earlier version left its "permissions
+        // shown" mark on this Mac (it outlives deleting the app), so the setup page didn't come by itself.
+        case "needsSetup":
+            guard !UserDefaults.standard.bool(forKey: "setupDone") else { return }
+            StartupLog.note("no AI and no setup yet: the setup page")
+            mainKeeper.load(URLRequest(url: URL(string: URL_BASE + "setup.html")!), in: webView)
+            showWindow()
+        case "done":
+            setupTimer?.invalidate()
+            setupTimer = nil
+            UserDefaults.standard.set(true, forKey: "setupDone")
+            UserDefaults.standard.set(true, forKey: "permissionsShown")
+            wakeIfAllowed()
+        default: break
+        }
+    }
+
+    /// The rows worth asking for up front (Permissions.swift), as the page draws them; nothing is checked while it can't be seen.
+    func sendPermissions() {
+        guard window.isVisible else { return }
+        permissions.model.refresh()
+        let json = permissionsJSON(permissions.model)
+        webView.evaluateJavaScript("window.handrySetup && window.handrySetup.permissions(\(json))")
+    }
+
+    // MARK: Settings (app/public/settings.js)
+
+    /// Everything the Settings panel shows. "Sormadan Yap" is left out: the page can neither read nor change it.
+    func switchState() -> [String: Any] {
+        let watch = screenWatch.refresh()
+        return [
+            "preset": Preset.matching(currentSwitches())?.rawValue ?? NSNull(),
+            "voice": voiceModeOn, "wake": wakeOn, "voiceBar": UserDefaults.standard.bool(forKey: "voiceModeShowBar"),
+            "silent": silentModeOn, "showOnly": showOnlyModeOn, "yield": userTouch.isEnabled,
+            "watch": watch.on, "watchRate": watch.perMinute ?? 0, "watchRates": ScreenWatch.rates,
+            "pointer": pointer.mode, "pointerSize": Double(pointer.scale), "island": overlay?.islandMode ?? "always",
+            "pet": fox?.visible == true ? pet.id : "off", "petSize": Double(fox?.scale ?? 1),
+            "login": SMAppService.mainApp.status == .enabled
+        ]
+    }
+
+    func sendSwitches() {
+        guard let data = try? JSONSerialization.data(withJSONObject: switchState()), let json = String(data: data, encoding: .utf8) else { return }
+        webView.evaluateJavaScript("window.handrySettings && window.handrySettings.switches(\(json))")
+    }
+
+    /// One switch from the page, through the same code as the menu (its notes and permission questions too).
+    func setSwitch(_ name: String, _ value: Any) {
+        let on = value as? Bool ?? false
+        let number = (value as? NSNumber)?.doubleValue ?? 0
+        let text = value as? String ?? ""
+        switch name {
+        case "preset": if let p = Preset(rawValue: text) { applyPreset(p) }
+        case "voice": if on != voiceModeOn { setVoiceMode(on) }
+        case "wake": if on != wakeOn { enableWake(on, asked: true) }
+        case "voiceBar": UserDefaults.standard.set(on, forKey: "voiceModeShowBar")
+        case "silent": setSilentMode(on)
+        case "showOnly": setShowOnlyMode(on)
+        case "yield": userTouch.setEnabled(on)
+        case "watch": if on != screenWatch.refresh().on { toggleWatch() }
+        case "watchRate":
+            let rate = Int(number)
+            guard rate == 0 || ScreenWatch.rates.contains(rate) else { return }
+            screenWatch.write(perMinute: .some(rate == 0 ? nil : rate))
+        case "pointer": if ["off", "mouse", "always"].contains(text) { pointer.choose(mode: text) }
+        case "pointerSize": if HandryPointer.sizes.contains(number) { pointer.choose(scale: number) }
+        case "island": if ["always", "working", "never"].contains(text) { overlay?.islandMode = text }
+        case "pet":
+            if text == "off" { fox?.hide(); return }
+            if text != pet.id { setPet(text) } else { fox?.show() }
+        case "petSize": if [0.5, 1, 1.5].contains(number) { fox?.scale = CGFloat(number) }
+        case "login": if on != (SMAppService.mainApp.status == .enabled) { toggleLogin() }
+        default: break
+        }
+        updateStatusTitle()
+    }
+
+    @objc func openSetup() {
+        mainKeeper.load(URLRequest(url: URL(string: URL_BASE + "setup.html?step=ai")!), in: webView)
+        showWindow()
+    }
+
     // MARK: Attention (Handry needs the user: a login, a 2FA code…)
 
+    var setupTimer: Timer?
     var attentionId = ""
     var attentionHide: DispatchWorkItem?
 
@@ -1165,14 +1301,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         listener.onError = { [weak self] message in self?.sendVoice(["type": "error", "message": message]) }
         // Voice mode: each phrase goes to the server's talker (VoiceMode.swift). The ones meant for Handry show on
         // the island (working, then done or error); the bar comes out only if it is already out or the user asked for
-        // it (menu › Ses modunda çubuğu göster). While Handry talks, the live words go too, so talking over it quiets it.
+        // it (menu › Ses modunda çubuğu göster). The live words go too: the server gets ready while the user still talks, and
+        // talking over Handry quiets it.
         listener.onOpenFinal = { [weak self] text, sure, started, ended in
             guard let self, self.voiceModeOn else { return }
+            self.partialWaiting?.cancel() // the sentence itself goes now
             self.voiceTalk.heard(text: text, confidence: sure, startedAt: started, endedAt: ended, defaults: self.talkDefaults)
         }
         listener.onOpenPartial = { [weak self] text, handrySpeaking in
-            guard let self, self.voiceModeOn, handrySpeaking else { return }
-            self.sendPartial(text)
+            guard let self, self.voiceModeOn else { return }
+            self.sendPartial(text, over: handrySpeaking)
         }
         voiceTalk.onReveal = { [weak self] in self?.revealBar() }
         voiceTalk.onEvent = { [weak self] uid, text, event in
@@ -1187,10 +1325,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
             let why = error.flatMap { try? JSONSerialization.data(withJSONObject: [$0]) }.flatMap { String(data: $0, encoding: .utf8) }.map { "\($0)[0]" } ?? "null"
             self?.barWeb.evaluateJavaScript("window.jevisBar && window.jevisBar.heardEnd && window.jevisBar.heardEnd(\(uid), \(why))")
         }
-        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] _ in
-            self?.listener.restartEngine()
-        }
-        if UserDefaults.standard.bool(forKey: "heyJev") { enableWake(true) }
+        listener.followDeviceChanges()
+        wakeIfAllowed()
         // it was on when the app last quit (and the privacy note was agreed to): it comes back on
         if UserDefaults.standard.bool(forKey: "voiceMode"), UserDefaults.standard.integer(forKey: "voiceModeConsent") >= voiceConsentVersion {
             setVoiceMode(true, atLaunch: true)
@@ -1221,20 +1357,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         }
     }
 
-    func enableWake(_ on: Bool) {
+    /// asked: the user turned it on just now, so a missing permission opens the permissions window.
+    func enableWake(_ on: Bool, asked: Bool = false) {
         UserDefaults.standard.set(on, forKey: "heyJev")
-        wakeItems.forEach { $0.state = on ? .on : .off }
         guard on else { listener.setWake(false); return }
         Listener.requestPermissions { [weak self] mic, speech in
             guard let self else { return }
             // "Hey Handry" is found by the speech recognizer: it needs both permissions.
             self.listener.setWake(mic && speech)
-            if !(mic && speech) { self.wakeItems.forEach { $0.state = .mixed } }
+            if asked, !(mic && speech) { self.checkPermissions() }
         }
     }
 
-    @objc func toggleWake() {
-        enableWake(!UserDefaults.standard.bool(forKey: "heyJev"))
+    /// At launch and when the setup page is done: "Hey Handry" comes on if the user already answered macOS's questions
+    /// about the microphone and speech. Those questions never pop up by themselves (they used to, at the very first
+    /// launch, before anything was explained); the setup page, Settings and push to talk bring them up.
+    func wakeIfAllowed() {
+        guard UserDefaults.standard.bool(forKey: "heyJev") else { return }
+        if AVCaptureDevice.authorizationStatus(for: .audio) != .notDetermined, SFSpeechRecognizer.authorizationStatus() != .notDetermined { enableWake(true) }
+    }
+
+    /// Chosen and allowed: "Hey Handry" really works now (not asked yet, or refused: Settings shows it off).
+    var wakeOn: Bool {
+        UserDefaults.standard.bool(forKey: "heyJev") && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized && SFSpeechRecognizer.authorizationStatus() == .authorized
     }
 
     // MARK: Voice mode (always listening; VoiceMode.swift, core/talk.js)
@@ -1252,21 +1397,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
 
     @objc func toggleVoiceMode() { setVoiceMode(!voiceModeOn) }
 
-    /// Off by default: in voice mode only the island shows what Handry heard and does.
-    func voiceBarItem() -> NSMenuItem {
-        let i = item(L("Ses modunda çubuğu göster", "Show the bar in voice mode"), #selector(toggleVoiceBar))
-        i.state = UserDefaults.standard.bool(forKey: "voiceModeShowBar") ? .on : .off
-        i.indentationLevel = 1
-        voiceBarItems.append(i)
-        return i
-    }
-
-    @objc func toggleVoiceBar() {
-        let on = !UserDefaults.standard.bool(forKey: "voiceModeShowBar")
-        UserDefaults.standard.set(on, forKey: "voiceModeShowBar")
-        voiceBarItems.forEach { $0.state = on ? .on : .off }
-    }
-
     // MARK: Silent mode (answers written on the screen; core/silent.js, voice/silent-speaker.js)
 
     /// ~/.jevis/silent.json says on (the server writes it too: "sessiz mod aç", so it is read each time).
@@ -1276,20 +1406,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         return json["on"] as? Bool ?? false
     }
 
-    func silentItem() -> NSMenuItem {
-        let i = item(L("Sessiz Mod (cevabı ekrana yaz)", "Silent Mode (answers on screen)"), #selector(toggleSilentMode))
-        i.image = NSImage(systemSymbolName: "text.bubble", accessibilityDescription: L("Sessiz Mod", "Silent Mode"))
-        i.state = silentModeOn ? .on : .off
-        i.tag = 918 // menuNeedsUpdate sets its check from the file
-        silentMenuItems.append(i)
-        return i
-    }
-
-    @objc func toggleSilentMode() { setSilentMode(!silentModeOn) }
-
     func setSilentMode(_ on: Bool) {
         modeFiles.writeSilent(on)
-        silentMenuItems.forEach { $0.state = on ? .on : .off }
     }
 
     // MARK: Show-only mode (Handry explains and draws, does nothing to the computer; core/show-only.js, guard/show-only.js)
@@ -1312,26 +1430,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         modeFiles.writeShowOnly(on)
         showOnlyMenuItems.forEach { $0.state = on ? .on : .off }
         updateStatusTitle()
-    }
-
-    // MARK: Stop when I touch it (Touch.swift, core/yield.js)
-
-    /// On by default: the user's own mouse or keyboard ends what Handry is typing, dragging or clicking, and says so.
-    func yieldItem() -> NSMenuItem {
-        let i = item(L("Ben dokununca dur", "Stop when I touch it"), #selector(toggleYield))
-        i.image = NSImage(systemSymbolName: "hand.raised", accessibilityDescription: L("Ben dokununca dur", "Stop when I touch it"))
-        i.toolTip = L("Handry fareyi ya da klavyeyi kullanırken sen dokunursan hemen durur. Ne yazdığına ya da nereye bastığına bakılmaz, sadece \"dokundun\" bilinir.",
-                      "If you touch the mouse or keyboard while Handry is using them, it stops at once. What you type or where you click is never looked at; only that you touched is known.")
-        i.state = userTouch.isEnabled ? .on : .off
-        i.tag = 927
-        yieldItems.append(i)
-        return i
-    }
-
-    @objc func toggleYield() {
-        let on = !userTouch.isEnabled
-        userTouch.setEnabled(on)
-        yieldItems.forEach { $0.state = on ? .on : .off }
     }
 
     /// Don't Ask: no questions before risky actions. Off by default and at every launch.
@@ -1452,23 +1550,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         barWeb.evaluateJavaScript("window.jevisBar && window.jevisBar.heard && window.jevisBar.heard(\(uid), \(said)[0], \(ev))")
     }
 
-    /// The live words while Handry talks, at most 4 a second (the newest one always goes).
-    func sendPartial(_ text: String) {
-        let wait = 0.25 - Date().timeIntervalSince(partialSentAt)
-        if wait <= 0, partialWaiting == nil {
-            partialSentAt = Date()
-            voiceTalk.partial(text)
-            return
-        }
-        let scheduled = partialWaiting != nil
-        partialWaiting = text
-        guard !scheduled else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.01, wait)) { [weak self] in
-            guard let self, let latest = self.partialWaiting else { return }
-            self.partialWaiting = nil
+    /// The live words, at most once a second (4 times while Handry talks); the newest ones always go.
+    func sendPartial(_ text: String, over: Bool) {
+        partialWaiting?.cancel()
+        let send = DispatchWorkItem { [weak self] in
+            guard let self, self.voiceModeOn else { return }
             self.partialSentAt = Date()
-            self.voiceTalk.partial(latest)
+            self.voiceTalk.partial(text, over: over)
         }
+        partialWaiting = send
+        let wait = (over ? 0.25 : 1) - Date().timeIntervalSince(partialSentAt)
+        if wait <= 0 { send.perform() } else { DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: send) }
     }
 
     // MARK: Global keys
@@ -1529,6 +1621,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         if voiceModeOn { applyVoiceMode(false) }
         // Handry's pointer goes and the system cursor is back at once
         pointer.stop()
+        secondPointer.stop()
         // watching the screen stops too
         if screenWatch.refresh().on { screenWatch.write(on: false) }
         // and asking before risky actions is back
@@ -1573,23 +1666,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
 
     // MARK: Start at login
 
-    var loginItems: [NSMenuItem] = []
-
-    func loginMenuItem() -> NSMenuItem {
-        let i = item(L("Mac Açılınca Başlat", "Start at Login"), #selector(toggleLogin))
-        i.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        loginItems.append(i)
-        return i
-    }
-
     @objc func toggleLogin() {
         do {
             if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register() }
         } catch {
             NSLog("Handry login item: \(error.localizedDescription)")
         }
-        let on = SMAppService.mainApp.status == .enabled
-        loginItems.forEach { $0.state = on ? .on : .off }
+    }
+
+    // MARK: Another Handry is already open
+
+    /// Two copies (an older one left in another folder, a new one just downloaded) would share one server, and the new
+    /// app would show the old one's pages. Asks, quits the other one and waits until its server is gone too.
+    /// False when this copy isn't going to go on.
+    func quitOtherCopies() -> Bool {
+        let me = ProcessInfo.processInfo.processIdentifier
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").filter { $0.processIdentifier != me && !$0.isTerminated }
+        guard let other = others.first else { return true }
+        let place = (other.bundleURL?.deletingLastPathComponent().path ?? "?").replacingOccurrences(of: HOME, with: "~")
+        let version = other.bundleURL.flatMap { NSDictionary(contentsOf: $0.appendingPathComponent("Contents/Info.plist"))?["CFBundleShortVersionString"] as? String } ?? "?"
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = L("Başka bir \(APP_NAME) zaten açık", "Another \(APP_NAME) is already open")
+        alert.informativeText = L("Açık olan: sürüm \(version) (\(place)).\nŞimdi açtığın: sürüm \(APP_VERSION).\n\nİkisi birlikte çalışmaz.",
+                                  "Open now: version \(version) (\(place)).\nThe one you just opened: version \(APP_VERSION).\n\nThey can't run together.")
+        alert.addButton(withTitle: L("Onu Kapat, Bunu Aç", "Quit It and Open This One"))
+        alert.addButton(withTitle: L("Vazgeç", "Cancel"))
+        guard alert.runModal() == .alertFirstButtonReturn else {
+            NSApp.terminate(nil)
+            return false
+        }
+        others.forEach { $0.terminate() }
+        let gone = { others.allSatisfy { $0.isTerminated } }
+        waitBriefly(8, until: gone)
+        if !gone() { others.forEach { $0.forceTerminate() }; waitBriefly(3, until: gone) } // it holds nothing unsaved
+        return true
+    }
+
+    private func waitBriefly(_ seconds: Double, until done: () -> Bool) {
+        let end = Date().addingTimeInterval(seconds)
+        while !done(), Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
     }
 
     // MARK: Opened from the disk image
@@ -1611,6 +1728,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
             NSApp.terminate(nil)
             return true
         }
+        let working = workingWindow(L("Uygulamalar klasörüne kopyalanıyor… Bitince kendiliğinden açılır.", "Copying to Applications… It opens by itself when done."))
+        StartupLog.note("moving to Applications from \(here)")
         DispatchQueue.global().async {
             let name = (here as NSString).lastPathComponent
             func install(in folder: String) -> String? {
@@ -1626,6 +1745,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
             }
             guard let target = install(in: "/Applications") ?? install(in: "\(HOME)/Applications") else {
                 DispatchQueue.main.async {
+                    working.close()
                     let failed = NSAlert()
                     failed.messageText = L("Taşınamadı", "Couldn't move it")
                     failed.informativeText = L("\(APP_ACC) elle Uygulamalar klasörüne sürükle.", "Drag \(APP_NAME) to the Applications folder yourself.")
@@ -1657,9 +1777,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         // Liked it? A star, a follow.
         let quiet: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: center]
         credits.append(NSAttributedString(string: "\n\n" + L("Beğendiysen: ", "Like it? "), attributes: quiet))
-        credits.append(NSAttributedString(string: L("GitHub'da ⭐ ver", "⭐ it on GitHub"), attributes: [.font: NSFont.systemFont(ofSize: 11), .link: URL(string: REPO_URL) as Any, .paragraphStyle: center]))
+        if !REPO_URL.isEmpty { credits.append(NSAttributedString(string: L("GitHub'da ⭐ ver", "⭐ it on GitHub"), attributes: [.font: NSFont.systemFont(ofSize: 11), .link: URL(string: REPO_URL) as Any, .paragraphStyle: center])) }
         if !LINKEDIN_URL.isEmpty {
-            credits.append(NSAttributedString(string: " · ", attributes: quiet))
+            if !REPO_URL.isEmpty { credits.append(NSAttributedString(string: " · ", attributes: quiet)) }
             credits.append(NSAttributedString(string: L("LinkedIn'de takip et", "follow me on LinkedIn"), attributes: [.font: NSFont.systemFont(ofSize: 11), .link: URL(string: LINKEDIN_URL) as Any, .paragraphStyle: center]))
         }
         NSApp.activate(ignoringOtherApps: true)
@@ -1669,8 +1789,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
     /// "Check for Updates…": opens the window; the page asks the server to look (core/update.js, signed latest.json)
     /// and says the result in Settings › Updates. Nothing is downloaded.
     @objc func checkForUpdates() {
-        showWindow()
-        webView.evaluateJavaScript("window.handryUpdates && window.handryUpdates.check()")
+        showPanel("window.handryUpdates.check()", settings: "general")
     }
 
     @objc func openLinkedIn() {
@@ -1688,7 +1807,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
         server = nil // not a crash: don't let the termination handler restart it too
         old?.terminate()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            self?.showBar(mode: "type")
+            if self?.window.isVisible != true { self?.showBar(mode: "type") }
             self?.loadWhenReady()
         }
     }
@@ -1700,49 +1819,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
 
     // MARK: Language (the same setting as core/i18n.js)
 
-    /// "Dil / Language ▸": Türkçe, English, or the Mac's own language; the check is on the current setting.
-    func languageMenuItem() -> NSMenuItem {
-        let root = NSMenuItem(title: "Dil / Language", action: nil, keyEquivalent: "")
-        let menu = NSMenu()
-        menu.delegate = self
-        let setting = languageSetting()
-        for (value, title) in [("tr", "Türkçe"), ("en", "English"), ("auto", L("Mac'in dili", "Same as the Mac"))] {
-            let choice = item(title, #selector(chooseLanguage(_:)))
-            choice.representedObject = value
-            choice.tag = 914
-            choice.state = value == setting ? .on : .off
-            menu.addItem(choice)
-        }
-        root.submenu = menu
-        return root
-    }
-
-    /// Saves the choice as "language" in ~/.jevis/config.json, keeping everything else there (the server
-    /// reads it from there too). A file that isn't JSON is left alone rather than written over.
-    @objc func chooseLanguage(_ sender: NSMenuItem) {
-        guard let value = sender.representedObject as? String else { return }
-        let dir = "\(HOME)/.jevis", file = "\(dir)/config.json"
-        var json: [String: Any] = [:]
-        if let data = FileManager.default.contents(atPath: file), !data.isEmpty {
-            guard let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                let alert = NSAlert()
-                alert.messageText = L("Dil kaydedilemedi", "Couldn't save the language")
-                alert.informativeText = L("~/.jevis/config.json okunamadı (geçerli JSON değil).", "~/.jevis/config.json couldn't be read (it isn't valid JSON).")
-                alert.runModal()
-                return
-            }
-            json = saved
-        }
-        json["language"] = value
-        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        guard let out = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) else { return }
-        try? (out + Data("\n".utf8)).write(to: URL(fileURLWithPath: file))
-        for entry in sender.menu?.items ?? [] { entry.state = entry === sender ? .on : .off }
-        if currentLanguage() != LANG { relaunch() }
-    }
-
-    /// Every second: when the setting now gives another language than the one the app started in (this
-    /// menu, or the window's Settings through the server), the app opens itself again in it.
+    /// Every second: when the setting now gives another language than the one the app started in (the
+    /// window's Settings, through the server), the app opens itself again in it.
     func watchLanguage() {
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             guard let self, !self.relaunching, currentLanguage() != LANG else { return }
@@ -1774,24 +1852,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
     // MARK: Server
 
     /// Our own server answers /api/ping with {"jevis": true}; anything else on the port (another dev server) does not count.
-    func serverUp(_ done: @escaping (Bool) -> Void) {
+    /// The downloaded app also wants its own version: an older copy's server would show the old pages.
+    func serverUp(_ done: @escaping (Bool) -> Void) { serverState { done($0 == .ours) } }
+
+    enum ServerState { case none, ours, older }
+
+    func serverState(_ done: @escaping (ServerState) -> Void) {
         var req = URLRequest(url: URL(string: "\(URL_BASE)api/ping")!)
         req.timeoutInterval = 1
         URLSession.shared.dataTask(with: req) { data, res, _ in
             guard (res as? HTTPURLResponse)?.statusCode == 200, let data,
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return done(false) }
-            done(json["jevis"] as? Bool == true)
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any], json["jevis"] as? Bool == true else { return done(.none) }
+            done(BUNDLED_ROOT == nil || json["version"] as? String == APP_VERSION ? .ours : .older)
         }.resume()
     }
 
     /// Reuses a server that is already running (e.g. `npm start`), otherwise starts one.
-    func startServer(_ completion: @escaping (Bool) -> Void) {
-        serverUp { [weak self] up in
+    /// An older copy's server that is on its way out gets 10 s; if it stays, this one can't start (port taken).
+    func startServer(tries: Int = 20, _ completion: @escaping (Bool) -> Void) {
+        serverState { [weak self] state in
             DispatchQueue.main.async {
                 guard let self else { return }
-                if up { return completion(true) }
+                if state == .ours { return completion(true) }
+                self.olderServer = state == .older
+                if state == .older {
+                    guard tries > 0 else { return completion(false) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.startServer(tries: tries - 1, completion) }
+                    return
+                }
                 let logDir = "\(HOME)/.jevis/logs"
                 try? FileManager.default.createDirectory(atPath: logDir, withIntermediateDirectories: true)
+                // the last one is kept: what went wrong is usually in the launch before this one
+                try? FileManager.default.removeItem(atPath: "\(logDir)/app-server.prev.log")
+                try? FileManager.default.moveItem(atPath: "\(logDir)/app-server.log", toPath: "\(logDir)/app-server.prev.log")
                 FileManager.default.createFile(atPath: "\(logDir)/app-server.log", contents: nil)
                 let log = FileHandle(forWritingAtPath: "\(logDir)/app-server.log")
                 // The node the app was built with can be gone (Homebrew deletes the old versioned folder on an upgrade):
@@ -1818,7 +1911,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, NSWindow
                         guard let self, !self.quitting, self.server === proc else { return }
                         self.server = nil
                         self.restarts = self.restarts.filter { $0.timeIntervalSinceNow > -60 } + [Date()]
-                        if self.restarts.count <= 3 { self.loadWhenReady() }
+                        StartupLog.note("server ended, code \(proc.terminationStatus)\(proc.terminationReason == .uncaughtSignal ? " (signal)" : "")")
+                        if self.restarts.count <= 3 { self.loadWhenReady() } else {
+                            self.loadTurn += 1
+                            self.showProblem(L("Sunucu açılır açılmaz kapanıyor.", "The server quits as soon as it opens."))
+                        }
                     }
                 }
                 do { try p.run() } catch {
@@ -1846,6 +1943,14 @@ struct JEVISApp {
     static func main() {
         let args = CommandLine.arguments
         if args.contains("--check-permissions") { printPermissionsAndExit() }
+        if let i = args.firstIndex(of: "--test-startup") {
+            NSApplication.shared.setActivationPolicy(.prohibited)
+            runStartupTest(good: i + 1 < args.count ? args[i + 1] : nil)
+            RunLoop.main.run()
+            return
+        }
+        // the setup page's rows, as the page gets them (tests/setup-ui-e2e.mjs): reads only, asks for nothing
+        if args.contains("--test-setup-rows") { print(permissionsJSON(PermissionsModel())); exit(0) }
         if let i = args.firstIndex(of: "--test-permissions"), i + 1 < args.count,
            let o = args.firstIndex(of: "--out"), o + 1 < args.count {
             runPermissionsTest(bundleId: args[i + 1], output: args[o + 1])

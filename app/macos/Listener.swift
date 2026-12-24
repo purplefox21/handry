@@ -76,6 +76,7 @@ final class Listener {
     private let q = DispatchQueue(label: "jevis.listener")
     private let engine = AVAudioEngine()
     private var engineRunning = false
+    private var restartWaiting = false
     private var fileMode = false
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: L("tr-TR", "en-US")))
     private var request: SFSpeechAudioBufferRecognitionRequest?
@@ -84,10 +85,14 @@ final class Listener {
     private var converter: AVAudioConverter?
     private let small = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
 
-    private(set) var mode = Mode.off
+    private(set) var mode = Mode.off { didSet { noteActive() } }
     private var wake = false
     private var open = false           // voice mode: always listening
-    private var openPhrase = false     // the phrase now was heard by voice mode (not after the wake word)
+    private var openPhrase = false { didSet { noteActive() } }  // the phrase now was heard by voice mode (not after the wake word)
+    // what the main thread asks (isActive), kept apart from `q`: opening the microphone can hold `q` for seconds
+    private let activeLock = NSLock()
+    private var activeNow = false
+    private func noteActive() { let a = mode == .active && !openPhrase; activeLock.lock(); activeNow = a; activeLock.unlock() }
     private var confidence = -1.0
     private var phraseWall = 0.0       // wall clock (s) when the phrase started (with the moment kept before the voice)
     private var voiceWall = 0.0        // …and when its voice began (the buffer that crossed the floor)
@@ -147,8 +152,6 @@ final class Listener {
 
     // MARK: Switching
 
-    var wakeEnabled: Bool { q.sync { wake } }
-
     func setWake(_ on: Bool) {
         q.async {
             self.wake = on
@@ -158,8 +161,6 @@ final class Listener {
             self.updateStatus()
         }
     }
-
-    var openEnabled: Bool { q.sync { open } }
 
     /// Voice mode on or off. Off: back to waiting for "Hey Handry" (if that is on) or to nothing.
     func setOpen(_ on: Bool) {
@@ -221,7 +222,9 @@ final class Listener {
     }
 
     /// Listening to a command the user gave (push to talk, the mic button, "Hey Handry"); not voice mode's phrases.
-    var isActive: Bool { q.sync { mode == .active && !openPhrase } }
+    /// The main thread asks this, so it never waits for `q` (a q.sync here froze the whole app: `q` was starting the
+    /// microphone, the microphone waited for its change notice to be delivered, and that waited for the main thread).
+    var isActive: Bool { activeLock.lock(); defer { activeLock.unlock() }; return activeNow }
 
     // MARK: Microphone
 
@@ -277,15 +280,53 @@ final class Listener {
         engineRunning = false
     }
 
-    /// After a device change (headphones plugged in…) the tap has to be set up again.
+    /// After a device change (headphones plugged in…) the tap has to be set up again. The notice comes on the audio
+    /// engine's own thread and the engine waits until it is handled: no queue is named here (`queue: .main` made the engine
+    /// wait for the main thread), and the work only goes to `q`.
+    func followDeviceChanges() {
+        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
+            self?.restartEngine()
+        }
+    }
+
+    /// Several notices in a row (a Bluetooth headset connecting) are one restart.
     func restartEngine() {
         q.async {
-            guard self.engineRunning else { return }
-            self.stopEngine()
-            self.converter = nil
-            self.startEngine()
-            self.engineRestarts += 1
+            guard !self.restartWaiting else { return }
+            self.restartWaiting = true
+            self.q.asyncAfter(deadline: .now() + 0.3) {
+                self.restartWaiting = false
+                guard self.engineRunning else { return }
+                self.stopEngine()
+                self.converter = nil
+                self.startEngine()
+                self.engineRestarts += 1
+            }
         }
+    }
+
+    /// Handry --test-startup: the microphone takes `seconds` to open and sends its notice meanwhile, while the main thread
+    /// asks isActive. How long the main thread and the notice had to wait (s). No microphone, no engine start.
+    func busyTest(seconds: Double) -> [String: Double] {
+        followDeviceChanges()
+        let sent = DispatchGroup()
+        var notice = -1.0
+        sent.enter()
+        q.async {
+            DispatchQueue.global().async {
+                let t = Date()
+                NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: self.engine)
+                notice = Date().timeIntervalSince(t)
+                sent.leave()
+            }
+            Thread.sleep(forTimeInterval: seconds)
+        }
+        Thread.sleep(forTimeInterval: 0.2)
+        let t = Date()
+        _ = isActive
+        let asked = Date().timeIntervalSince(t)
+        _ = sent.wait(timeout: .now() + 3)   // the main thread is held here, as in the freeze
+        return ["main": asked, "notice": notice]
     }
 
     // MARK: Watchdog and counters

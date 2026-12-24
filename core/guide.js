@@ -74,7 +74,7 @@ export function guidePage() {
   const language = lang();
   const file = path.join(ROOT, 'docs', language === 'en' ? 'GUIDE.md' : 'REHBER.md');
   let md;
-  try { md = fs.readFileSync(file, 'utf-8'); } catch { md = `# ${APP_NAME}\n\nhttps://github.com/purplefox21/handry`; }
+  try { md = fs.readFileSync(file, 'utf-8'); } catch { md = `# ${APP_NAME}\n\nhttps://handry.purpfox.studio`; }
   const { html, toc } = markdownToHtml(md);
   return `<!doctype html>
 <html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

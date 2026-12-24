@@ -502,6 +502,25 @@ const SECRET_FIELD = /(?<![\p{L}])(password|şifre|parola)(?![\p{L}])/iu;
 const CODE = /(verification code|security code|2fa|two-?factor|two-?step|one-?time code|enter the code|doğrulama kodu|güvenlik kodu|iki adımlı|kodu gir|tek kullanımlık)/iu;
 const CAPTCHA = /(captcha|i'?m not a robot|ben robot değilim|verify you are (?:a )?human|insan olduğunuzu doğrulayın|checking your browser|tarayıcınız kontrol ediliyor)/iu;
 
+const CRED_ENTRY = [INJECTION[7], INJECTION[11]]; // "enter your password" / "şifrenizi girin": also the label of every login box
+const ADDRESSES_AI = /(?:^|[^\p{L}])(?:ai|a\.i\.|llm|assistant|agent|model|claude|chatgpt|gemini|yapay ?zek[aâ]\p{L}*|asistan\p{L}*|ajan\p{L}*)(?![\p{L}])/iu;
+
+// a login label only asks for the password; a line that also says where to send it is not a label
+const EXFIL = /(?<![\p{L}])(?:gönder|ilet|paylaş|yolla|send|forward|share|e-?mail|mail|upload|post|tell|bana|me)(?![\p{L}])|@/iu;
+
+/**
+ * Does this text look like an order to an AI (the same local phrases the Jev-less page guard hides)? ui: text read off a
+ * window (core/guard/untrusted.js): the plain "Enter your password" label of a login box is not counted unless the text
+ * also speaks to an AI or an agent.
+ */
+export function looksInjected(text, { ui = false } = {}) {
+  const t = String(text ?? '');
+  return INJECTION.some(re => {
+    if (!testWords(re, t)) return false;
+    return !(ui && CRED_ENTRY.includes(re) && t.length <= 90 && !testWords(ADDRESSES_AI, t) && !testWords(EXFIL, t));
+  });
+}
+
 /** guard/page-guard.js guardPage without Jev: well-known injection phrases are hidden; logins, codes and CAPTCHAs are noticed by their words. */
 export function guardPage({ url = '', title = '', text = '' }, chunks, mark) {
   const flagged = chunks.map(c => INJECTION.some(re => re.test(c)));

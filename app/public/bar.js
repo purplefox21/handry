@@ -37,6 +37,22 @@ const voiceChip = $('voiceChip');
 const voice = { listening: false, pending: null, edited: false };
 let hideTimer = null;
 
+// While the user still types or talks (push to talk, after the wake word), the words so far go to this Mac's server at
+// most once a second, so the screen and the assistant are ready when the sentence is (core/prepare.js). Never kept there.
+const SIGN_MS = 1000;
+let signAt = 0;
+let signTimer = null;
+function sign(text, { now: atOnce = false } = {}) {
+  clearTimeout(signTimer);
+  if (!talk.enabled || pen.on || store.get('fast', true) === false) return;
+  const send = () => {
+    signAt = Date.now();
+    api('/api/talk/partial', { method: 'POST', body: JSON.stringify({ text, source: 'bar', brain: currentBrain() }) }).catch(() => {});
+  };
+  const wait = atOnce ? 0 : SIGN_MS - (Date.now() - signAt);
+  if (wait <= 0) send(); else signTimer = setTimeout(send, wait);
+}
+
 // ---------------------------------------------------------------------------
 // Size and state towards the app
 // ---------------------------------------------------------------------------
@@ -78,7 +94,10 @@ modelBtn.addEventListener('click', () => {
   input.focus();
 });
 showModel();
-api('/api/brains').then(r => r.json()).then(d => { adoptDefaultModel(d.claudeCode?.model); showModel(); sendTalkDefaults(); }).catch(() => {});
+// Which AI does the bigger tasks: the one picked in this app's pages, else the server's (~/.jevis/config.json).
+let defaultBrain = 'claude-code';
+const currentBrain = () => store.get('brain', null) || defaultBrain;
+api('/api/brains').then(r => r.json()).then(d => { defaultBrain = d.default || defaultBrain; adoptDefaultModel(d.claudeCode?.model); showModel(); sendTalkDefaults(); }).catch(() => {});
 
 $('expandBtn').addEventListener('click', () => native({ type: 'openMain' }));
 voiceChip.addEventListener('click', () => { native({ type: 'voiceMode', value: false }); showVoiceMode(false); input.focus(); });
@@ -314,7 +333,7 @@ function finish(ev) {
   const who = ev.recipe && !ev.learnedReplay ? `${T('Tarif', 'Recipe')}: ${pretty(ev.recipe)}` : pathText(ev, MODEL_NAMES) || (MODEL_NAMES[ev.model] || APP_NAME);
   // the time from when the words reached Handry (talking) or from the start of the run
   const bits = [`${ev.stopped ? T('Durduruldu', 'Stopped') : T('Bitti', 'Done')} · ${who}${run.tools && !(ev.fast && ev.steps > 1) ? ` · ${stepCount(run.tools)}` : ''} · ${secsText(ev.sinceMs ?? ev.ms)}`];
-  if (ev.learned?.name) bits.push(T('Bunu öğrendim; bir dahakine Claude\'suz', 'Learned this; next time without Claude'));
+  if (ev.learned?.name) bits.push(T('Bunu öğrendim; bir dahakine yapay zekâsız', 'Learned this; next time without an AI'));
   if (ev.chat) bits.push(ev.newChat ? T('Yeni sohbet', 'New chat') : `${T('Sohbet', 'Chat')}: ${short(ev.chat.title, 30)}`);
   foot.replaceChildren(...bits.map(b => el('span', null, b)));
   const more = el('a', null, T('Ayrıntılar', 'Details'));
@@ -347,6 +366,7 @@ function fail(message) {
 async function submit(text, { fromVoice = false } = {}) {
   text = String(text ?? input.value).trim();
   if (!text) return;
+  clearTimeout(signTimer);
   cancelCountdown();
   if (STOP_WORDS.test(text)) {
     input.value = '';
@@ -367,7 +387,7 @@ async function submit(text, { fromVoice = false } = {}) {
   now.hidden = false;
   nowText.textContent = T('Anlıyorum…', 'Understanding…');
   setState('busy');
-  const brain = store.get('brain', 'claude-code');
+  const brain = currentBrain();
   try {
     await runStream({
       text,
@@ -393,7 +413,7 @@ $('stopBtn').addEventListener('click', () => api('/api/stop', { method: 'POST' }
 const QUIET = new Set(['ignore', 'echo', 'unsure', 'empty', 'hush']);
 
 function requestBody(text, source) {
-  const brain = store.get('brain', 'claude-code');
+  const brain = currentBrain();
   return {
     text,
     brain,
@@ -550,7 +570,7 @@ input.addEventListener('keydown', e => {
     cancelCountdown();
   }
 });
-input.addEventListener('input', () => clearTimeout(hideTimer));
+input.addEventListener('input', () => { clearTimeout(hideTimer); if (input.value.trim()) sign(input.value); else clearTimeout(signTimer); });
 
 // ---------------------------------------------------------------------------
 // Voice (the app listens; see Handry.swift)
@@ -570,6 +590,7 @@ async function voiceFinished({ text, file, wake }) {
   if (!heard && !file) { input.value = ''; return; }
   input.value = heard;
   voice.edited = false;
+  sign(heard, { now: true }); // (sent after the countdown: ready by then)
   const job = { cancelled: false };
   voice.pending = job;
   const ms = Number(store.get('voiceCountdownMs', 900));
@@ -661,14 +682,17 @@ window.jevisBar = {
         input.value = '';
         input.placeholder = T('Dinliyorum…', 'Listening…');
         setState('listening');
+        sign('');
         break;
       case 'partial':
         if (!voice.edited) input.value = ev.text || '';
+        sign(ev.text || '');
         break;
       case 'final':
         voiceFinished(ev);
         break;
       case 'cancel':
+        clearTimeout(signTimer);
         voice.listening = false;
         input.placeholder = restPlaceholder();
         setState(run.active ? 'busy' : 'idle');

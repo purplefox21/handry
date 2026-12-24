@@ -4,11 +4,16 @@ Handry, Mac'ini senin yerine kullanan bir asistan. Yazarsın ya da söylersin; u
 
 ## Kurulum
 
-1. `Handry-1.0.0.dmg` dosyasını indir ve çift tıkla.
+1. [handry.purpfox.studio](https://handry.purpfox.studio) adresinden Handry'yi indir ve çift tıkla.
 2. Açılan pencerede **Handry'yi Applications'a sürükle**.
 3. Uygulamalar klasöründen Handry'yi aç.
-4. **İzinler** penceresi açılır. Önce "Başlamak için" bölümündeki **Erişilebilirlik**'e izin ver. Ekran Kaydı, Mikrofon ve Konuşma Tanıma önerilir, ama yazarak kullanacaksan şart değil.
-5. Ana pencerede eksik bir şey varsa bir kart görürsün. **Claude'u Kur**, sonra **Giriş Yap** de.
+4. **Kurulum** sayfası açılır ve seni adım adım götürür:
+   - **Yapay zekân.** Claude, ChatGPT ya da Gemini; hangisinin aboneliği sende varsa. **Kur ve bağla**'ya bas, açılan pencerede hesabına gir; satır kendiliğinden yeşile döner. Biri yeter. Hiçbiri yoksa **Yapay zekâsız devam et**: basit komutlar yine çalışır.
+   - **İzinler.** Gereken tek izin **Erişilebilirlik**. Ekran Kaydı, Mikrofon ve Konuşma Tanıma ekrana bakmak ve sesle konuşmak içindir.
+   - **Claude / ChatGPT'ye ekle.** İsteğe bağlı: **Bağla**'ya basarsan Claude, ChatGPT ya da Cursor da Handry'yi kullanabilir; orada sohbet ederken Mac'inde iş yapabilirler.
+   - **Dene.** Hazır bir komuta bas, Handry'nin ne yaptığını izle.
+
+Yarıda bırakabilirsin (**Sonra tamamla**). Geri dönmek için: Menü › Yardım › **Kurulum…** ya da **Ayarlar › Yapay zekâ**.
 
 Bu kadar. Xcode, Homebrew ya da terminal gerekmez.
 
@@ -20,7 +25,7 @@ curl -fsSL https://handry.purpfox.studio/install.sh | sh
 
 En yeni Handry'yi HTTPS ile indirir, boyutunu ve sağlamasını denetler, görüntüyü salt okunur bağlayıp içindeki uygulamayı kontrol eder (Handry mi, imzası bozulmamış mı, Handry'nin yapımcısı tarafından mı imzalanmış), Uygulamalar klasörüne kopyalar (yazamıyorsan `~/Applications`; `sudo` yok) ve eski kopyayı ancak her şey geçtikten sonra değiştirir. O uygulamanın macOS karantina işaretini kaldırır (ve söyler), sonra açar. Açık bir Handry'yi asla kapatmaz: kapatıp satırı yeniden çalıştırmanı ister. İstersen önce [betiği oku](https://handry.purpfox.studio/install.sh). Bir şey ters giderse eski Handry olduğu gibi kalır. (Mac'in dili Türkçeyse betik önemli satırları Türkçe de yazar.)
 
-**Güncellemeler.** Handry günde bir kez yeni sürüm çıkmış mı diye bakar; çıktıysa çubukta ve ana pencerede sessiz bir satır gösterir: yenilik tek cümleyle, **İndirme sayfası** düğmesi ve **Sonra** (bir hafta görünmez). Kendiliğinden hiçbir şey indirilmez ya da kurulmaz: yeni sürümü yukarıdaki tek satırla ya da eskisi gibi sürükleyerek kurarsın. Denetim handry.purpfox.studio'dan iki küçük dosya çeker (en yeni sürüm numarası ve imzası); sürüm, kimlik ya da çerez göndermez, cevap Handry'nin içine gömülü bir anahtarla doğrulanır, yani sahte cevap yok sayılır. Günlük bakışı **Ayarlar › Güncelleme**'den kapatabilirsin; **Menü › Güncellemeleri Denetle…** hemen bakar. Kaynaktan çalışan kopya sadece sen isteyince bakar.
+**Güncellemeler.** Handry günde bir kez yeni sürüm çıkmış mı diye bakar; çıktıysa çubukta ve ana pencerede sessiz bir satır gösterir: yenilik tek cümleyle, **İndirme sayfası** düğmesi ve **Sonra** (bir hafta görünmez). Kendiliğinden hiçbir şey indirilmez ya da kurulmaz: yeni sürümü yukarıdaki tek satırla ya da eskisi gibi sürükleyerek kurarsın. Denetim handry.purpfox.studio'dan iki küçük dosya çeker (en yeni sürüm numarası ve imzası); sürüm, kimlik ya da çerez göndermez, cevap Handry'nin içine gömülü bir anahtarla doğrulanır, yani sahte cevap yok sayılır. Günlük bakışı **Ayarlar › Genel › Güncelleme**'den kapatabilirsin; **Menü › Yardım › Güncellemeleri Denetle…** hemen bakar. Kaynaktan çalışan kopya sadece sen isteyince bakar.
 
 Claude uygulamasında ya da Claude Code'da da kullanmak istersen: [Claude ile kullanma](#claude-ile-kullanma-mcp).
 
@@ -32,8 +37,8 @@ Claude uygulamasında ya da Claude Code'da da kullanmak istersen: [Claude ile ku
 |---|---|
 | Mac | macOS 13.5 ya da üstü; Apple silicon ve Intel |
 | Google Chrome | Web işleri için. Yoksa Handry söyler |
-| Claude aboneliği | Form doldurma gibi düşünmek gereken işler için. Basit komutlar onsuz da çalışır |
-| Jev anahtarı | İsteğe bağlı. Düğme seçme ve hızlı komutları daha akıllı yapar. **Ayarlar › Jev**'e yapıştırırsın; terminal gerekmez |
+| Bir yapay zekâ aboneliği | Claude, ChatGPT ya da Gemini. Form doldurma gibi düşünmek gereken işler için. En çok Claude ile denendi: sesli sohbet, izleyici ve ekrana bakma sadece onunla çalışır. Basit komutlar hiçbiri olmadan da çalışır |
+| Jev anahtarı | İsteğe bağlı. Düğme seçme ve hızlı komutları daha akıllı yapar. **Ayarlar › Gelişmiş › Jev**'e yapıştırırsın; terminal gerekmez |
 
 ## İlk beş dakika
 
@@ -41,7 +46,7 @@ Claude uygulamasında ya da Claude Code'da da kullanmak istersen: [Claude ile ku
 |---|---|
 | `⌥ Space` | Çentikten çubuğu açar, yazarsın. Çentikteki adaya tıklamak da açar |
 | `⌥ ⇧ Space` | Basılı tut, konuş, bırak |
-| "Hey Handry" | Sesle uyandırır (menüden açılıp kapanır) |
+| "Hey Handry" | Sesle uyandırır (Ayarlar › Ses) |
 | Ses modu | Menü › **Ses Modu (Sürekli Dinle)**: sürekli dinler, "Hey Handry" demen gerekmez |
 | `⌥ ⇧ P` | **Kalem:** ekrana sen çiz, sonra sor |
 | `⌥ Esc` | **Acil durdurma.** Her şeyi durdurur. Yeni bir komut verene kadar, en fazla 10 dakika, Handry bir şey yapmaz |
@@ -62,7 +67,7 @@ Denemek için çubuğa şunları yaz:
 - **Zor işler Claude ile:** Claude adımları planlar, Handry tıklar ve yazar.
 - **Ekrana bakmadan okur:** Düğmeleri çoğunlukla ekran görüntüsünden değil, uygulamanın ve sayfanın kendi düğme listesinden okur. Ekran görüntüsü yedektir.
 - **Düğme listesi vermeyen pencerede yazıyı okur:** Steam gibi uygulamalarda pencerede görünen kelimeleri bu Mac'te (internete çıkmadan) tanır ve adıyla tıklar: `Mağazaya tıkla`, `Kütüphaneye tıkla`, `okay kütüphanelere bir tıkla bakalım`. Yan yana duran kelimelerde (sekme satırı gibi) söylediğin kelimenin kendisine tıklar. Tanınan yazı resimden okunduğu için bazen bir harf şaşabilir; `Mağaza menüsüne tıkla` dersen menüden gider.
-- **Önemli işlerde sorar, istersen sormaz:** Kaydetme, gönderme, silme gibi işlerden önce sorar (varsayılan). Menü › **Sormadan Yap** ile bunu kapatabilirsin: Handry riskli mi diye bakmadan yapar, daha hızlıdır. Sadece menüden, her seferinde bir uyarıyla açılır; sesle ya da bir web sayfasının isteğiyle açılamaz. Ödeme, satın alma, sipariş ve doğrulama kodu okuma yine sorulur. Handry'yi kapatıp açınca kendiliğinden kapanır; açıkken menü çubuğunda ⚡ görünür ve sormadan yapılan her iş "Yapılanlar"da ⚡ ile işaretlenir.
+- **Önemli işlerde sorar, istersen sormaz:** Kaydetme, gönderme, silme gibi işlerden önce sorar (varsayılan). Menü › Mod › **Sormadan Yap** ile bunu kapatabilirsin: Handry riskli mi diye bakmadan yapar, daha hızlıdır. Sadece menüden, her seferinde bir uyarıyla açılır; sesle ya da bir web sayfasının isteğiyle açılamaz. Ödeme, satın alma, sipariş ve doğrulama kodu okuma yine sorulur. Handry'yi kapatıp açınca kendiliğinden kapanır; açıkken menü çubuğunda ⚡ görünür ve sormadan yapılan her iş "Yapılanlar"da ⚡ ile işaretlenir.
 - **Öğrenir:** Claude bir işi bir kez yapınca Handry aynı işi başka ayrıntılarla Claude'suz tekrarlayabilir (para, gönderme, silme, şifre ve onay istenen işler hariç).
 - **Seni tanır:** Sana dair kalıcı şeyleri ve eski konuşmaları bu Mac'te hatırlar (bkz. Hafıza).
 - **Kod işini Claude Code'a verir:** "Bu projede şöyle bir sorun var, düzelt" dersen işi o projenin VS Code penceresinde Claude'a yazar; bitince haber verir.
@@ -89,7 +94,7 @@ Claude aboneliğin varsa Handry'ye söylediğin ve yazdığın her şeyi tek bir
 - **Resmi de görür:** Kamera, video, fotoğraf ya da oyun gibi resimden ibaret bir pencere öndeyse (Photo Booth, QuickTime, YouTube…) ya da "görüyor musun", "bu ne" dersen o pencerenin görüntüsü sözünle birlikte gider; ayrıca ekran görüntüsü almasını beklemezsin. İmlecin nerede olduğunu ve altında ne olduğunu da bilir: fareyle bir şeyin üstüne gelip "bu ne", "şuna tıkla" diyebilirsin. Yeni bir pencereye geçtiğinde ilk sözünde, "şu / bu / soldaki / hangisi / nerede" dediğinde ve az önce bir şeyi adından bulamadıysa da resim gider; düğme ve yazı adları her zaman gider (hızlı ve kesin olan o). Üç kademe var, sesle değiştirilir: `gerekince bak` (varsayılan), `her zaman ekrana bak` (her sözde resim de gider; daha çok token), `resimsiz çalış`. Ayar: `pilot.sight` `auto` / `always` / `off`.
 - **Göstererek cevap verir:** "Kaydet düğmesini görüyor musun", "ayarlar nerede" dersen cümle kurmak yerine o şeyi ekranda işaretler; bir resmi anlatırken şeylerin yanına kısa notlar koyar. Hangisini kastettiğinden emin olamazsa adayları ekranda 1, 2, 3 diye numaralar ve "Hangisi?" diye sorar; `iki` ya da `ikincisi` demen yeter, modele gitmeden tıklanır.
 - **Sözünü üstüne almazsa:** Sohbet sürerken söylediğin bir şeyi sana ait saymazsa (odada başka biriyle konuşuyorsun sanırsa) çubukta "Duydum; bana söylenmedi sandım." yazar ve ada bir kez yanar; söylemez. O zaman adıyla söyle: "Handry, …".
-- Çubukta `Tek akıl (Sonnet 5.5) · 1,8 sn` diye görünür. Ayarlar › Kullanım'da ayrı satırdır: tur başına eski konuşandan birkaç kat fazla, bir çalışan işinden çok daha az harcar.
+- Çubukta `Tek akıl (Sonnet 5.5) · 1,8 sn` diye görünür. Ayarlar › Yapay zekâ › Kullanım'da ayrı satırdır: tur başına eski konuşandan birkaç kat fazla, bir çalışan işinden çok daha az harcar.
 - Kapatmak için `~/.jevis/config.json`'a `"pilot": { "enabled": false }` yaz: aşağıdaki konuşan + çalışan düzeni geri gelir. Claude'a ulaşılamazsa Handry kendiliğinden o düzene düşer; beyin olarak Gemini seçiliyse tek akıl kullanılmaz.
 
 ### Konuşan ve çalışan (tek akıl kapalıyken)
@@ -114,6 +119,7 @@ Menü › **Ses Modu (Sürekli Dinle)** ile açılır ya da kapanır. Açıkken 
 - Kapatmak için: menü › Ses Modu, çubuktaki **Dinliyorum**'a tıklamak ya da `⌥ Esc`. Handry'yi kapatıp açınca, kapattığında açıksa yine açık gelir.
 - En sağlamı adıyla başlamak: "Handry, …". Adı geçmeyen sözlerde konuşan daha temkinlidir, emin değilse hiçbir şey yapmaz; uzun süre sustuktan sonra söylenen adsız sözde hızlı yol da konuşanın kararını bekler (odadaki biri "kapat şunu" deyince bir şey kapanmasın diye). Handry az önce konuştuysa ya da bir komutunu yaptıysa (yaklaşık 25 saniye) adını söylemeden devam edebilirsin; bu sürede bildiği komutları (aç, kapat, ses, yön, kaydır, adıyla tıkla) konuşanı beklemeden hemen yapar ve ekranda adı görünen şeye kendisi tıklar. Yazı yazdıran, Claude'a gönderen ve kendiliğinden tekrar eden komutlar (`şunu yaz: …`, `dur diyene kadar …`, `her … dediğimde …`) adsız söylenince yine konuşanın kararını bekler.
 - Cümlen bitince (yaklaşık 0,7 saniye susunca) Handry duyduğunu konuşana verir.
+- **Sen konuşurken hazırlanır:** Handry sen daha konuşurken ya da yazarken ekrandaki adları, gerekiyorsa pencerenin resmini hazır eder; cümlen bitince bunları beklemez. Hazırlık bu Mac'te olur, yapay zekâ aboneliğinden bir şey harcamaz, hiçbir yere kaydedilmez. Adı geçmeyen, sohbet dışı oda konuşmasında ekran resmi hazırlanmaz.
 - Handry kendi sesini de duyar ama onu senin sözün sanmaz: ne söylediğini bilir. Hoparlör yerine kulaklıkla daha az karışır.
 - Arkada kesintisiz ses varken de (reklam, müzik, oyun sesi) konuşmanı yakalamaya çalışır; ses senin sesinden çok kısık değilse kaçırabilir, o zaman kulaklık en sağlamı. Mikrofon akışı takılırsa kendini yeniden başlatır.
 
@@ -265,17 +271,25 @@ Kurallar seni korur: hiçbir şey kalıcı silinmez, Çöp Sepeti'ne gider; üst
 
 **Cevap ekranda, sorduğun şeyin yanında:** `bu ne`, `şu düğme ne işe yarıyor`, `burada ne yazıyor` gibi sorularda cevabı o şeyin yanında koyu bir kutuda yazar (kutudan o şeye ince bir çizgi gider). Tıklayınca ya da yazınca kaybolur; uzun cevap daha uzun kalır.
 
-**Sessiz mod:** Menü › **Sessiz Mod (cevabı ekrana yaz)** ya da `sessiz mod aç` / `yazarak cevap ver` dersen Handry konuşmaz, söyleyeceği her şeyi ekranın üstünde, çentiğin altında bir kutuda yazar. `sessiz modu kapat` / `sesli cevap ver` ile yeniden konuşur. (`sessize al` başka şey: Mac'in sesini kapatır.)
+**Sessiz mod:** Ayarlar › Ses › **Sessiz Mod** ya da `sessiz mod aç` / `yazarak cevap ver` dersen Handry konuşmaz, söyleyeceği her şeyi ekranın üstünde, çentiğin altında bir kutuda yazar. `sessiz modu kapat` / `sesli cevap ver` ile yeniden konuşur. (`sessize al` başka şey: Mac'in sesini kapatır.)
 
 ### Ben dokununca dur: fareyi ya da klavyeyi sen alırsan Handry bırakır
 
-Handry fareyi ya da klavyeyi gerçekten kullanırken (yazarken, sürüklerken, tıklarken, bir "dur diyene kadar" döngüsünde) sen fareye ya da klavyeye dokunursan hemen durur ve söyler: yazdığı metin yarıda kalır, basılı tuşlar ve fare düğmesi bırakılır, "Sen fareyi kullandın, o yüzden durdum" der. Menü › Ayrıntılı ayarlar › **Ben dokununca dur** ile kapatılabilir (varsayılan açık). Küçük bir dokunuş sayılmaz: fareyi 12 pikselden az oynatmak durdurmaz; tıklama, kaydırma, daha çok hareket ya da bir tuş durdurur. ⌥Esc acil durdurmadır, buna ayrıca bakılmaz; Handry'nin kendi pencerelerine ve onay kartına yazıp basmak dokunuş sayılmaz (komutu Handry'nin çubuğuna yazman bir şeyi durdurmaz).
+Handry fareyi ya da klavyeyi gerçekten kullanırken (yazarken, sürüklerken, tıklarken, bir "dur diyene kadar" döngüsünde) sen fareye ya da klavyeye dokunursan hemen durur ve söyler: yazdığı metin yarıda kalır, basılı tuşlar ve fare düğmesi bırakılır, "Sen fareyi kullandın, o yüzden durdum" der. Ayarlar › Genel › **Ben dokununca dur** ile kapatılabilir (varsayılan açık). Küçük bir dokunuş sayılmaz: fareyi 12 pikselden az oynatmak durdurmaz; tıklama, kaydırma, daha çok hareket ya da bir tuş durdurur. ⌥Esc acil durdurmadır, buna ayrıca bakılmaz; Handry'nin kendi pencerelerine ve onay kartına yazıp basmak dokunuş sayılmaz (komutu Handry'nin çubuğuna yazman bir şeyi durdurmaz).
 
 Durduktan sonra bir şey kilitlenmez: Handry'nin yapay zekâsı bir sonraki fare ya da klavye işine geçmeden önce senin 1,5 saniye durulmanı bekler (en çok 10 saniye), sonra "kullanıcı fareyi kullandı, ekrana yeniden bak" notuyla devam eder; sen kullanmaya devam edersen hiçbir şey yapmadan kısaca "sen kullanırken durdum" der. Senin kendi komutların ("sesi kıs", "kopyala") hiç bekletilmez; okumak, bakmak ve ekran görüntüsü de beklemez. Dinleme sadece Handry girdi kullanırken açıktır; yazdığın metin, bastığın tuş ya da tıkladığın yer hiçbir yerde tutulmaz, yalnızca "dokundun" bilgisi ve zamanı vardır. Ek izin gerekmez; uygulamada Erişilebilirlik izni yoksa özellik sessizce kapalıdır (`node cli.js doctor` söyler).
 
+### Ben çalışırken arkada çalış (ikinci fare)
+
+Açıkken Handry, senin pencerenin arkasındaki bir uygulamada iş yapabilir: fareni, klavyeni ve pencereni almaz, nerede çalıştığını ikinci, mor bir imleç gösterir (yazarken ve kısayolla çalışırken de). O yerin üstünde başka bir pencere varsa mor imleç görünmez, iş yine yapılır. En rahatı pencereleri yan yana koymak. Bazı adımlar (menü açmak gibi) arkadan yapılamaz; o zaman uygulamayı öne getirmek için sana sorar. O uygulamaya kendin geçersen Handry durur ve söyler.
+
+Açıkken **senin farene hiç dokunmaz**, uygulama önde olsa bile: tıklar ve kaydırırken ikinci fareyi kullanır. Sadece gerçek fareyle olan bir iş çıkarsa (sürüklemek, ikinci fareyi kabul etmeyen bir oyun) önce kartla sorar: "Fareni kullansın mı?" Evet dersen işi yapar, fareni eski yerine koyar ve o uygulamada 10 dakika bir daha sormaz; Hayır dersen o adımı yapmaz. Bu soru Sormadan Yap açıkken de gelir. İki ekranda da böyledir.
+
+**Ayarlar › Genel › Ben çalışırken arkada çalış** ile açılır, başta kapalıdır. Yeni bir özellik: bazı uygulamalar ve oyunlar arkadayken tıklamayı kabul etmeyebilir.
+
 ### Sadece göster modu: Handry gösterir, sen yaparsın
 
-Bir şeyi kendin yapmayı öğrenmek ya da Handry'nin bilgisayarına dokunmamasını istiyorsan: `sadece göster`, `bana göster, sen yapma` de (ya da Menü › Ayrıntılı ayarlar › **Sadece Göster**). Açıkken menü çubuğunda 👆 görünür. Handry bakar, okur, ekrana çizer, bekler ve sorar; ama hiçbir şeye basmaz, yazmaz, kaydırmaz, açmaz, kapatmaz, göndermez, taşımaz, silmez, çalmaz, zamanlamaz ve ayar değiştirmez. Bu istemde değil, kodda: Handry'nin her aracı ve hızlı yolu önce bu kurala bakar; listede olmayan (yeni) araçlar da reddedilir.
+Bir şeyi kendin yapmayı öğrenmek ya da Handry'nin bilgisayarına dokunmamasını istiyorsan: `sadece göster`, `bana göster, sen yapma` de (ya da Menü › Mod › **Sadece Göster**). Açıkken menü çubuğunda 👆 görünür. Handry bakar, okur, ekrana çizer, bekler ve sorar; ama hiçbir şeye basmaz, yazmaz, kaydırmaz, açmaz, kapatmaz, göndermez, taşımaz, silmez, çalmaz, zamanlamaz ve ayar değiştirmez. Bu istemde değil, kodda: Handry'nin her aracı ve hızlı yolu önce bu kurala bakar; listede olmayan (yeni) araçlar da reddedilir.
 
 `Safari'yi aç` gibi bir şey istersen nasıl yapılacağını **küçük adımlarla** gösterir: her seferinde tek adım, o adımı numarasıyla ekranda işaretler (ör. "1. Dock'taki Safari simgesine bas"), sen yapana kadar ekrana bakıp bekler, sonra sıradakini gösterir; bitince tek kısa cümleyle söyler. Adımın yeri henüz yoksa (açılacak bir pencere, bir menü) sadece önündeki adımı çizer. Her şey ekranda hazırsa birkaç adımı birden numaralı gösterebilir.
 
@@ -294,9 +308,11 @@ Takip için Handry kamerayı değil o pencerenin ekrandaki görüntüsünü izle
 Handry bir pencereyi senin yerine izleyip bir şey olunca harekete geçebilir: `biz taş kağıt makas oynayacağız, sürekli izle, skoru kafamızın üstünde tut, kazanan olunca fotoğraf çek`, `indirme bitince haber ver`, `video bitince söyle`, `render bitince bana söyle`. Pencere değişince (ve en geç 20 saniyede bir) o pencerenin küçük bir görüntüsüne küçük ve hızlı bir model (Haiku) bakar; bir şey olduysa söyler, etiketi günceller ya da o anın karesini fotoğraf olarak kaydeder (`~/Resimler/Handry`). Skoru Handry tutar. Bir bakış yaklaşık 1–2 saniye sürer.
 
 - Durdurmak: `izlemeyi bırak`, `vazgeç`, DURDUR ya da `⌥ Esc`. Kendiliğinden de biter: 10 dakika sonra (istersen en çok 60), penceresi kapanınca, beklenen şey olunca.
+- Ne kadar dikkatli bakacağını **Ayarlar › Ekran › "Şunu izle" işleri** belirler. **Tasarruflu** (varsayılan): görüntü durulunca tek kareye bakar; indirme, skor, mesaj gibi işlere yeter. **Hızlı:** durulmasını beklemez, son saniyelerden en çok dört kareye birlikte bakar; bir iki saniyelik anlar (el hareketi, gol, görünüp kaybolan mesaj) için. Hep hareketli görüntüde Tasarruflu'nun yaklaşık 1,5–3,5 katı harcar (tahmin). **Kapalı:** izleme işi yapılmaz, süren de biter.
+- Bir oyunu izletiyorsan kuralını da söyle ("taş makası yener…"): bakan model küçük, kuralı bilince kazananı daha doğru söylüyor. Yine de yanılabilir.
 - Aynı anda en çok 3 izleyici. Tıklama ve tuş ancak sen açıkça istediysen yapılır; gönderme, silme, ödeme gibi şeylere izleyici hiç basmaz.
 - Görüntüler, ekran görüntüleri gibi Claude'a gider; fotoğraf dışında hiçbir şey diske yazılmaz. Şifre yöneticileri ve Anahtar Zinciri izlenmez.
-- Ayarlar › Kullanım'da "göz" satırında görünür.
+- Ayarlar › Yapay zekâ › Kullanım'da "göz" satırında görünür.
 
 ### Göze sor: oyunlarda ve tekrarlı işlerde
 
@@ -359,9 +375,9 @@ Her sohbetin kendi Claude oturumu vardır, bu yüzden `bunu`, `tekrar dene` gibi
 
 ## Ekrandaki el ve ada
 
-- **El:** Parmaklarının üstünde yürüyen küçük bir el, Dock'ta ve pencerelerin üst kenarında gezer, Handry'nin ne yaptığını gösterir. Menüden gizleyebilir, uyutabilir, boyutunu değiştirebilir ya da yerine tilkiyi seçebilirsin.
-- **Ada:** Ekranın üstünde, çentiğin yanında durur. Çalışırken iki yana açılır, tıklayınca çubuk açılır. Menüden hep görünsün, sadece çalışırken görünsün ya da hiç görünmesin diye seçersin.
-- **Handry imleci:** Handry fareyi kendisi kullanırken (tıklarken, sürüklerken) imleç Handry'nin kendi mor imlecine dönüşür ve her tıklamada mor bir halka yayılır; iş bitince senin imlecin geri gelir. Handry klavyeyle ya da faresiz çalışırken imleç hep senin imlecindir. Menü › Handry İmleci: Kapalı, Handry fareyi kullanırken (varsayılan) ya da Hep; boyut Orta, Büyük, Çok büyük. Sesle: `imleci büyüt`, `imleci normal yap`. ⌥Esc ve Handry'den çıkmak imleci hemen geri getirir.
+- **El:** Parmaklarının üstünde yürüyen küçük bir el, Dock'ta ve pencerelerin üst kenarında gezer, Handry'nin ne yaptığını gösterir. Ayarlar › Ekran'dan gizleyebilir, boyutunu değiştirebilir ya da yerine tilkiyi seçebilirsin; uyutmak için ona sağ tıkla.
+- **Ada:** Ekranın üstünde, çentiğin yanında durur. Çalışırken iki yana açılır, tıklayınca çubuk açılır. Ayarlar › Ekran'dan hep görünsün, sadece çalışırken görünsün ya da hiç görünmesin diye seçersin.
+- **Handry imleci:** Handry fareyi kendisi kullanırken (tıklarken, sürüklerken) imleç Handry'nin kendi mor imlecine dönüşür ve her tıklamada mor bir halka yayılır; iş bitince senin imlecin geri gelir. Handry klavyeyle ya da faresiz çalışırken imleç hep senin imlecindir. Ayarlar › Ekran › Handry imleci: Kapalı, Handry fareyi kullanırken (varsayılan) ya da Hep; boyut Orta, Büyük, Çok büyük. Sesle: `imleci büyüt`, `imleci normal yap`. ⌥Esc ve Handry'den çıkmak imleci hemen geri getirir.
 
 ## Girişler ve şifreler
 
@@ -388,11 +404,11 @@ Tam Disk Erişimi izni ve iMessage gerekir. Bu özellik henüz gerçek telefonla
 
 ## Claude ile kullanma (MCP)
 
-Handry'nin çubuğu Claude'u zaten kullanır, onun için bir şey bağlaman gerekmez. Bu bölüm tersi için: Claude uygulamasında ya da Claude Code'da sohbet ederken Claude'un Handry'nin ellerini kullanması. MCP, Claude'a araç bağlama yolunun adıdır.
+Handry'nin kendi yapay zekâsını Kurulum sayfasında bağlarsın; bu bölüm onun için değil. Bu bölüm tersi için: Claude uygulamasında ya da Claude Code'da sohbet ederken Claude'un Handry'nin ellerini kullanması. MCP, Claude'a araç bağlama yolunun adıdır.
 
 Bağlayınca Claude'a `Handry ile sesi yüzde 30 yap` ya da `Handry ile bu formu doldur` diyebilirsin. Onay kartları, `⌥ Esc` ve Yapılanlar kaydı aynen çalışır. Ekrana çizim, ada ve el için Handry açık olmalı.
 
-**Kolay yol: Ayarlar › Bağlantılar.** Büyük pencerede Ayarlar'ı aç; "Bağlantılar" bölümünde Claude Code, Claude uygulaması, Codex, Gemini CLI ve Cursor için durum (Bağlı / Bağlı değil / Kurulu değil) ve **Bağla** / **Kaldır** düğmeleri var. Bağla'ya basınca Handry o uygulamanın ayar dosyasına sadece kendi satırını ekler (dosyanın ilk halini `.handry-backup` adıyla saklar), Kaldır sadece o satırı siler. Başka bir uygulama için "ayarı kopyala" düğmesi hazır metni verir. Bağladıktan sonra o uygulamayı yeniden başlat ve macOS Erişilebilirlik iznini ona ver. Terminalde: `node cli.js connect list`. Aşağıdaki elle yollar da çalışır.
+**Kolay yol: Ayarlar › İzinler ve bağlantılar.** Büyük pencerede Ayarlar'ı aç; "Bağlantılar" bölümünde Claude Code, Claude uygulaması, ChatGPT / Codex, Gemini CLI, Antigravity ve Cursor için durum (Bağlı / Bağlı değil / Kurulu değil) ve **Bağla** / **Kaldır** düğmeleri var. Bağla'ya basınca Handry o uygulamanın ayar dosyasına sadece kendi satırını ekler (dosyanın ilk halini `.handry-backup` adıyla saklar), Kaldır sadece o satırı siler. Başka bir uygulama için "ayarı kopyala" düğmesi hazır metni verir. Bağladıktan sonra o uygulamayı yeniden başlat ve macOS Erişilebilirlik iznini ona ver. Terminalde: `node cli.js connect list`. Aşağıdaki elle yollar da çalışır.
 
 ### Claude uygulaması
 
@@ -436,6 +452,8 @@ Handry `/Applications`'ta değilse (örneğin ev klasöründeki Uygulamalar'days
 - **"Bu sitede hep":** Sürekli sorulan bir düğme için seçebilirsin. Para, sipariş, silme ve dışarıya giden şeyler (gönder, yayınla, paylaş, davet) hiç hatırlanmaz.
 - **Riski yapay zekâ ya da kurallar seçer,** bu yüzden kaçırabilir. Önemli işlerde ekrana bak; `⌥ Esc` her zaman durdurur.
 - **Sayfadaki yazılar komut sayılmaz.** Bir sitenin asistanı yönlendirmeye çalışan yazıları gizlenir.
+- **Onay kartına başka program basamaz.** "Evet" ve "Bu sitede hep" sadece gerçek bir fare tıklaması ya da klavye tuşuyla çalışır; başka bir programın ya da yapay zekâ ajanının gönderdiği tıklama ya da erişilebilirlik basışı kartı onaylamaz (kart açık kalır ve "fareyle ya da klavyeyle bas" der). "Hayır"a her şey basabilir. VoiceOver ya da Anahtar Denetimi kullanıyorsan açıkken onların basışı kabul edilir. Ses Denetimi ve uzaktan ekran paylaşımı tanınmaz: orada fareyle ya da klavyeyle bas, ya da telefondan onayla. Kart açıldıktan sonraki ilk saniyenin dörtte biri tıklamalar sayılmaz. Onayladıktan sonra ekran değiştiyse (başka pencere, başka düğme) Handry basmaz, modele yeniden okumasını söyler.
+- **Ekrandaki ve dosyalardaki yazılar komut sayılmaz.** Pencerelerden, görülen yazıdan, dosyalardan, site notlarından ve hafızadan gelen yazı modele "veri" diye işaretli bir blokta gider; içinde yapay zekâya emir veren bir satır varsa önüne bir uyarı konur (silinmez). Bir model hafızaya ya da site notuna emir gibi okunan bir şey yazamaz (sen kendin söylersen yazılır) ve ekrana senden şifre, kod, kart numarası isteyen ya da terminal komutu çalıştırmanı söyleyen yazı çizemez.
 - **Takılan işe fren.** Model bir tıklamayı, tuşu ya da beklemeyi tekrar tekrar yapıyor ve ekranda hiçbir şey değişmiyorsa Handry üçüncüde ona durup yeniden bakmasını söyler, dördüncüde aynı hareketi reddeder, altıncıda işi durdurur ve sana neye takıldığını tek kısa satırla söyler. Kaydırma, ok tuşları, oyunlar, ses, müzik, dosyalar ve senin kendi söylediğin komutlar asla frenlenmez. `⌥ Esc` yine her şeyi hemen durdurur. Ayar: yapılandırmada `brake`; tek çalıştırmada `JEVIS_BRAKE=off`.
 - **Her şey kaydedilir:** Kim, ne yaptı, sonuç ne oldu, sana soruldu mu. Büyük pencerede **Yapılanlar** bölümünde görürsün. Şifreler kayda yazılmaz.
 
@@ -443,41 +461,30 @@ Handry `/Applications`'ta değilse (örneğin ev klasöründeki Uygulamalar'days
 
 | Nerede | Ne |
 |---|---|
-| Menü › Mod | Hazır ayarlar, tek seçimle: **Günlük** (sadece çağırınca dinler), **Eller Serbest** (sürekli dinler, ekranı izler, sesli cevap), **Sessiz Çalışma** (aynısı, cevap ekrana yazılır), **Oyun** (sürekli dinler, cevap yazılı, yönler ok tuşu). Elle bir ayarı değiştirirsen "Özel" görünür. Sormadan Yap hiçbir modla açılmaz. |
-| Menü › Ayrıntılı ayarlar | Tek tek ayarlar: Ses modunda çubuğu göster, Sessiz Mod, Sadece Göster, Ben dokununca dur, Ekranı İzle, Handry İmleci, Çentikteki Ada, Ekrandaki El |
-| Menü › Kalem | Ekrana çizip sormak (`⌥ ⇧ P`) |
+| Menü › Mod | Hazır ayarlar, tek seçimle: **Günlük** (sadece çağırınca dinler), **Eller Serbest** (sürekli dinler, ekranı izler, sesli cevap), **Sessiz Çalışma** (aynısı, cevap ekrana yazılır), **Oyun** (sürekli dinler, cevap yazılı, yönler ok tuşu). Elle bir ayarı değiştirirsen "Özel" görünür. Sormadan Yap hiçbir modla açılmaz. Sadece Göster ve Sormadan Yap da bu menüde. |
 | Menü › Ses Modu (Sürekli Dinle) | Sürekli dinler; açıkken menü çubuğunda 🎙 |
-| Menü › İzinler | Bütün macOS izinleri tek pencerede |
-| Menü › Mac Açılınca Başlat | Bilgisayar açılınca Handry de başlar |
-| Menü › Dil / Language | Türkçe, İngilizce ya da Mac'in dili |
-| Menü › Ekrandaki El | Göster, gizle, uyut, boyut; el ya da tilki |
-| Menü › Çentikteki Ada | Hep, sadece çalışırken ya da hiç |
-| Menü › Handry İmleci | Kapalı, Handry fareyi kullanırken ya da hep; boyut |
-| Menü › Sessiz Mod | Handry konuşmak yerine cevabı ekrana yazar |
-| Menü › Sadece Göster | Handry bilgisayarına dokunmaz, nasıl yapılacağını numaralı adımlarla gösterir; açıkken menü çubuğunda 👆 |
-| Menü › Ben dokununca dur | Handry fareyi ya da klavyeyi kullanırken sen dokunursan hemen durur (varsayılan açık) |
-| Menü › Ekranı İzle | Açık / kapalı, Oto ya da dakikada 180…1 bakış |
-| Menü › Sormadan Yap | Riskli işlerden önce sormaz (her açılışta uyarır, Handry kapanınca sıfırlanır) |
-| Ayarlar › Kullanım | Bugün (ve farklıysa bu saat, bu hafta) modellerin yeni okuduğu ve yazdığı token, modele göre; kaç cevap ve kaç iş; önbellekten tekrar okunan ayrı yazılır; terminalde `node cli.js usage` |
-| Menü › Rehber | Bu sayfa |
-| Menü › Tarayıcıda Aç | Büyük pencereyi tarayıcıda açar |
-| Ayarlar › Model | Hızlı ya da Güçlü |
-| Ayarlar › Düşünme seviyesi | Claude'un her adımda ne kadar düşüneceği; Yüksek önerilir |
-| Ayarlar › Hızlı yol | Basit komutları Claude'a sormadan yapar; kapatılabilir |
-| Ayarlar › Sesli cevap | Cevabın kısa özetini sesli okur |
-| Ayarlar › Gelişmiş › Beyin | Kurduysan Claude Code yerine başka bir beyin seçer |
-| Ayarlar › Durum | Jev, Claude, Chrome ve whisper hazır mı |
-| Ayarlar › Ses | Mac'in sesi ya da Gemini sesi (kendi Google AI anahtarınla); aşağıda |
-| Ayarlar › Jev | Jev (TypeSafe) anahtarını kaydet, kaldır, dene; yeni anahtar hemen çalışır |
-| Ayarlar › Güncelleme | Günde bir kez yeni sürüm var mı diye bak (varsayılan açık); **Şimdi denetle** |
-| Menü › Güncellemeleri Denetle… | Hemen bakar, sonucu Ayarlar › Güncelleme'de söyler |
+| Menü › Ekranı İzle | Aç / kapat; ne sıklıkta bakacağı Ayarlar › Ekran'da |
+| Menü › Ben Çalışırken Arkada Çalış | İşini arkadaki uygulamada yapar; fareni, klavyeni ve pencereni almaz |
+| Menü › Ben Dokununca Dur | Handry fareyi ya da klavyeyi kullanırken dokunursan bırakır |
+| Menü › Sessiz Mod | Konuşmaz, cevabı ekrana yazar |
+| Menü › "Şunu İzle" İşleri | Kapalı / Tasarruflu / Hızlı |
+| Menü › Kalem | Ekrana çizip sormak (`⌥ ⇧ P`) |
+| Menü › Ayarlar… | Bütün anahtarlar, altı sekmede (aşağıda). Çoğunun yanında küçük bir çizim var: fareyi satırın üstüne getirince oynar ve ne yaptığını gösterir (siyah imleç sensin, mor imleç Handry) |
+| Menü › Yardım | Rehber, Kurulum, İzinler, güncelleme denetimi, sunucuyu yeniden başlatma |
+| Ayarlar › Genel | Mod kartları, Ben dokununca dur, Ben çalışırken arkada çalış, Sadece Göster, dil, Mac açılınca başlat, güncelleme |
+| Ayarlar › Ses | Sürekli dinle, "Hey Handry", dinlerken çubuğu göster, Sessiz Mod, Handry'nin sesi |
+| Ayarlar › Ekran | Ekranı izle ve sıklığı, "Şunu izle" işleri (Kapalı / Tasarruflu / Hızlı), Handry imleci, çentikteki ada, ekranda gezen el ya da tilki |
+| Ayarlar › Yapay zekâ | İşleri hangi yapay zekânın yapacağı, Kurulum sayfası, model, kullanım |
+| Ayarlar › İzinler ve bağlantılar | macOS izinleri; Claude ve ChatGPT'nin Handry'yi kullanması (MCP); durum |
+| Ayarlar › Gelişmiş | Hızlı yol, düşünme seviyesi, Jev anahtarı, sunucuyu yeniden başlatma, tarayıcıda açma |
+| "ücretsiz" / "aboneliğinden yer" | Ayarlar'da bir anahtarın yanında: açık kalması yapay zekâ aboneliğinden harcar mı |
 
 ### Gemini sesi (isteğe bağlı)
 
 Handry Mac'in sesiyle konuşur. İstersen onun yerine Google'ın Gemini seslerinden biriyle konuşabilir:
 
 1. **Google AI Studio**'dan (aistudio.google.com › Get API key) ücretsiz bir API anahtarı al. `AIza…` ile başlar.
-2. Handry'de **Ayarlar › Ses / Voice**: anahtarı yapıştır, **Anahtarı kaydet**'e bas. Anahtar Mac'inin Anahtar Zinciri'ne gider; Handry ondan sadece `Kayıtlı ••••1234` gösterir. **Anahtarı kaldır** siler (Handry Mac'in sesine döner).
+2. Handry'de **Ayarlar › Ses**: anahtarı yapıştır, **Anahtarı kaydet**'e bas. Anahtar Mac'inin Anahtar Zinciri'ne gider; Handry ondan sadece `Kayıtlı ••••1234` gösterir. **Anahtarı kaldır** siler (Handry Mac'in sesine döner).
 3. **Gemini**'yi seç, bir ses (varsayılan Kore; Puck, Charon, Zephyr, Aoede…) ve model seç, **Dene**'ye bas.
 
 Gizlilik: Gemini seçiliyken Handry'nin söylediği yazı sese çevrilmek için Google'a gider. Senin söylediğin oraya gitmez; anahtar hiçbir dosyaya ve kayda yazılmaz.
@@ -498,11 +505,13 @@ Terminalde: `node cli.js voice` (göster), `node cli.js voice engine gemini|mac`
 
 Bir izin satırında "Cevap bekleniyor…" yazıyorsa o uygulama (örneğin Spotify) şu an cevap vermiyor. Handry beklemeye devam eder, sen de kullanmaya devam edebilirsin. O uygulamayı kapatıp açmak genelde çözer.
 
-Gerçekten donarsa: `⌘ ⌥ Esc` ile Handry'yi kapat, yeniden aç. Olmazsa nerede olduğunu GitHub'da yaz.
+Gerçekten donarsa: `⌘ ⌥ Esc` ile Handry'yi kapat, yeniden aç. Yeniden açınca Menü › Yardım › **Sorun Raporunu Kopyala**'yı seç ve LinkedIn'den bana gönder: nerede donduğu içinde yazar.
 
 ### "Sunucu başlamadı"
 
-Menüden **Sunucuyu Yeniden Başlat**'a bas. Kayıt dosyası: `~/.jevis/logs/app-server.log`.
+Handry açılamazsa pencerede nedeni yazar. **Yeniden Dene**'ye bas ya da Menü › Yardım › **Sunucuyu Yeniden Başlat**'ı seç.
+
+Olmazsa **Raporu Kopyala**'ya bas (ya da Menü › Yardım › **Sorun Raporunu Kopyala**) ve bana gönder. Raporda sürümler, açılış adımları ve hata kayıtları var; konuşmaların ve anahtarların yok.
 
 ### "Hey Handry"yi duymuyor
 
@@ -514,15 +523,15 @@ Mikrofon ve Konuşma Tanıma izinlerine bak; bütün sesli komutlar bu ikisini i
 - "Beni duymadı" diyorsan `~/.jevis/listener.json` dosyasına bak (ses modu açıkken 5 saniyede bir yazılır; sadece sayılar, söz yok): `phrasesBegun` artmıyorsa mikrofon konuşmayı ayıramıyor (arkadaki ses, uzak mikrofon), `buffersInLast5s` 0 ise mikrofondan ses gelmiyor, `phrasesDelivered` artıyor ama cevap yoksa söz ulaşmış ve Handry sana söylenmediğine karar vermiş demektir. Ses modu kapanınca son sayılar `~/.jevis/listener-last.json`'da kalır. Her sözün hangi yoldan gittiği de `~/.jevis/talk/<gün>.jsonl`'a yazılır (yine sadece sayılar: yok sayıldı mı, hangi yol, kaç ms, iş sürerken mi; söz yok, 14 gün tutulur).
 - Hoparlörden kendi sesine karışıyorsa kulaklık kullan ya da sesi biraz kıs.
 - İstemediğin bir şey yaptıysa `⌥ Esc`: her şeyi durdurur ve ses modunu da kapatır.
-- Çubukta "Konuşan modele ulaşılamadı" yazıyorsa Claude girişine bak (Ayarlar › Durum); o sırada Handry eskisi gibi doğrudan yapar.
+- Çubukta "Konuşan modele ulaşılamadı" yazıyorsa Claude girişine bak (Ayarlar › İzinler ve bağlantılar › Durum); o sırada Handry eskisi gibi doğrudan yapar.
 
 ### Durum'da "Ses tanıma (whisper): kurulu değil" yazıyor
 
 Sorun değil. Sesli komut Apple'ın tanıyıcısıyla çalışır. whisper isteğe bağlıdır, Handry gibi adları daha iyi duyar. Büyük penceredeki mikrofon düğmesi sadece whisper kuruluysa görünür; `⌥ ⇧ Space` her durumda kullanılır.
 
-### Claude bağlanmıyor
+### Yapay zekâ bağlanmıyor
 
-Ana penceredeki kartta **Claude'u Kur** ve **Giriş Yap** adımlarını yap. Giriş için Claude aboneliği gerekir. O zamana kadar basit komutlar çalışır.
+Menü › Yardım › **Kurulum…** sayfasında durumuna bak. Kurulum olmadıysa satır nedenini yazar, **Yeniden dene** de. Giriş penceresini kapattıysan **Pencereyi yeniden aç**'a bas. Seçtiğin yapay zekâya giriş yapılmamışsa Handry işi bağlı olan başka birine verir ve bunu söyler; hiçbiri bağlı değilse basit komutlar çalışır.
 
 ### Claude uygulamasında ya da Claude Code'da Handry görünmüyor
 
@@ -541,11 +550,11 @@ Ana penceredeki kartta **Claude'u Kur** ve **Giriş Yap** adımlarını yap. Gir
 
 **Verilerim nereye gidiyor?** Kayıtlar, ayarlar ve öğrenilenler Mac'inde `~/.jevis` klasöründe durur. Zor işlerde yapılacak iş ve okunan sayfa bilgileri Claude'a gider. Jev anahtarı kullanırsan düğme seçimleri için sayfa bilgisi Jev'e de gider.
 
-**Handry kendi kendine bir şey indirir mi?** Hayır. Günde bir kez iki küçük dosyaya bakar (en yeni sürüm numarası ve imzası), yenisi varsa sadece haber verir; indirmek ve kurmak senin kararın. Kapatmak için Ayarlar › Güncelleme.
+**Handry kendi kendine bir şey indirir mi?** Hayır. Günde bir kez iki küçük dosyaya bakar (en yeni sürüm numarası ve imzası), yenisi varsa sadece haber verir; indirmek ve kurmak senin kararın. Kapatmak için Ayarlar › Genel › Güncelleme.
 
 **Jev nedir?** Hızlı karar veren küçük bir model: 300 düğmeden hangisi "Kaydet", bu tıklama riskli mi? Anahtar yoksa Handry aynı kararları kelimeler ve kurallarla verir; biraz daha sık sorar.
 
-**Jev anahtarını nereye yazarım?** [TypeSafe](https://typesafe.ai)'ten bir anahtar al, **Ayarlar › Jev**'i aç, anahtarı yapıştırıp **Anahtarı kaydet**'e, sonra **Dene**'ye bas (çalışıyor / anahtar kabul edilmedi / Jev cevap vermedi der). Hemen çalışır, yeniden başlatma gerekmez. Handry anahtarın sadece `••••1234` kısmını gösterir; anahtar Mac'inde `~/.jevis/.env` dosyasında durur. **Anahtarı kaldır** Jev'siz çalışmaya döner. Terminalden istersen: `node cli.js jev key` (yapıştır; komut satırına yazma), `node cli.js jev test`.
+**Jev anahtarını nereye yazarım?** [TypeSafe](https://typesafe.ai)'ten bir anahtar al, **Ayarlar › Gelişmiş › Jev**'i aç, anahtarı yapıştırıp **Anahtarı kaydet**'e, sonra **Dene**'ye bas (çalışıyor / anahtar kabul edilmedi / Jev cevap vermedi der). Hemen çalışır, yeniden başlatma gerekmez. Handry anahtarın sadece `••••1234` kısmını gösterir; anahtar Mac'inde `~/.jevis/.env` dosyasında durur. **Anahtarı kaldır** Jev'siz çalışmaya döner. Terminalden istersen: `node cli.js jev key` (yapıştır; komut satırına yazma), `node cli.js jev test`.
 
 **Satabilir miyim?** Kullanabilir ve kurcalayabilirsin; satamazsın. Lisans: PolyForm Shield 1.0.0.
 
@@ -554,6 +563,8 @@ Ana penceredeki kartta **Claude'u Kur** ve **Giriş Yap** adımlarını yap. Gir
 ## Kod yazanlar için
 
 ### Kaynaktan kurma
+
+Kaynak kod deposu şimdilik gizli; aşağıdakiler depoya erişimi olanlar için.
 
 Node.js 20+, Google Chrome ve Xcode Command Line Tools gerekir.
 
@@ -605,4 +616,4 @@ Beyin değiştirilebilir: Claude Code, Codex, Claude API, OpenAI uyumlu API'ler,
 
 ---
 
-Handry · Berat Olekli ([purplefox](https://github.com/purplefox21)) · [GitHub](https://github.com/purplefox21/handry) · [LinkedIn](https://www.linkedin.com/in/berat-olekli/)
+Handry · Berat Olekli ([purplefox](https://github.com/purplefox21)) · [handry.purpfox.studio](https://handry.purpfox.studio) · [LinkedIn](https://www.linkedin.com/in/berat-olekli/)

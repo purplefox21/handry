@@ -9,14 +9,15 @@ import { execFileSync } from 'node:child_process';
 import { ROOT, config, homeDir } from '../core/config.js';
 import { jevOff } from '../core/jev.js';
 import { jevRequest } from '../core/jev-key.js';
-import { updateRequest, startUpdateChecks } from '../core/update.js';
+import { updateRequest, startUpdateChecks, currentVersion } from '../core/update.js';
 import { findBinary } from '../brain/common.js';
 import { runCommand } from '../core/runner.js';
 import { listChats, peekChat, newChat, switchChat, deleteChat, IDLE_MS } from '../core/chats.js';
 import { listBrains } from '../brain/index.js';
-import { setupState, installClaude, loginClaude, dismissSetup } from '../core/setup.js';
+import { setupState, setupRequest } from '../core/setup.js';
+import { detect as detectClaude } from '../brain/claude-code.js';
 import { guidePage } from '../core/guide.js';
-import { requestStop } from '../guard/stop.js';
+import { requestStop, endCancel, CANCELLED } from '../guard/stop.js';
 import { startScheduler, sortedJobs, jobView, cancelJobs } from '../core/timers.js';
 import { APP, FOX, WAKE_LABEL, CREDIT, COPYRIGHT, HANDLE, AUTHOR_URL, REPO_URL, LINKEDIN_URL } from '../core/brand.js';
 import { recentActions } from '../guard/log.js';
@@ -26,7 +27,8 @@ import { ttsStatus, speak, stopSpeaking } from '../voice/tts.js';
 import { listRecipes, loadRecipe, saveFromRun, deleteRecipe } from '../core/recipes.js';
 import { APP_NAME } from '../core/brand.js';
 import { startPhoneCommands } from '../core/phone.js';
-import { screenshot, pointer as pointerNow, rememberShot, restoreAccessSwitches } from '../hands/desktop.js';
+import { createPrepare } from '../core/prepare.js';
+import { screenshot, pointer as pointerNow, cursorAt, rememberShot, restoreAccessSwitches } from '../hands/desktop.js';
 import * as marks from '../hands/marks.js';
 import { T, lang, languageSetting, macLanguage, setLanguage } from '../core/i18n.js';
 import { createTalk } from '../core/talk.js';
@@ -51,7 +53,8 @@ import { actJob } from '../core/act.js';
 import { handryChromeInFront } from '../core/router.js';
 import { usageSummary } from '../core/usage.js';
 import { connectionsRequest } from '../core/connect.js';
-import { createWatchers, createEye, serveWatchQueue, liveDesktop } from '../core/watcher.js';
+import { createWatchers, createEye, serveWatchQueue, liveDesktop, watcherMode, setWatcherMode } from '../core/watcher.js';
+import { backgroundMode, setBackgroundMode } from '../core/background.js';
 import { createLookPool, serveEyeQueue } from '../core/eye.js';
 import * as overlay from '../hands/overlay.js';
 import { alertUser } from '../guard/notify.js';
@@ -211,6 +214,16 @@ function voiceModeOn() {
   return Boolean(m?.on);
 }
 
+/**
+ * Cancels one job ("vazgeç"). The stop flag holds its tools back until its processes are gone, then it is lifted: left
+ * on, it would answer "emergency stop" to every later tool call (the pilot's, another Claude session's) for 10 minutes.
+ */
+function cancelRun(controller, done) {
+  requestStop(CANCELLED);
+  controller.abort();
+  Promise.resolve(done).catch(() => {}).finally(() => setTimeout(endCancel, 2000).unref());
+}
+
 function startJob({ text, command, note, source, fast = true, decision, model, effort, brainId = config().brain.default, chatId, marks: withMarks, size, onEvent }) {
   if (activeRun) return null;
   const controller = new AbortController();
@@ -229,7 +242,7 @@ function startJob({ text, command, note, source, fast = true, decision, model, e
     })
     .finally(() => { activeRun = null; sense.release('job'); remember(entry); });
   // halt (S20-C, the brake): ends the job without the emergency stop's flag, so nothing else is blocked afterwards
-  return { done, abort: () => { requestStop('konuşma'); controller.abort(); }, halt: () => controller.abort() };
+  return { done, abort: () => cancelRun(controller, done), halt: () => controller.abort() };
 }
 
 // What Handry said last in the current chat, so the fast path's judgment knows an answer from a new command.
@@ -266,7 +279,10 @@ onWatchChange(applyWatch);
 
 // The old cheap look (only the front app and window, at most every 2 s), for when the sense knows nothing yet.
 let screenSeen = { at: 0, text: '', app: '', pending: null };
-async function talkContext({ full = false } = {}) {
+async function talkContext({ full = false, changed = false } = {}) {
+  // changed: another window came to the front since the last look (core/talk.js asked): one look now, waiting a moment
+  if (changed) await Promise.race([sense.tick(), new Promise(r => setTimeout(r, 200))]);
+
   // for the talker's ACT (core/act.js): the front window's controls too. A read up to 10 s old of the window still in
   // front (the light tick saw it a moment ago) is used at once; otherwise a read at most 5 s old, waiting a moment
   let s = sense.now();
@@ -303,6 +319,8 @@ const look = createSight({
     const kept = at ? reuseLatest(f, { dir: homeDir('shots'), maxAgeMs }) : null;
     return kept ? { ...kept, at } : null;
   },
+  // (no kept picture young enough: straight to the new one)
+  mayReuse: () => Date.now() - mtimeOf(LATEST_JPG()) <= 1500,
   frontmost: () => frontmost(),
   dialogOpen: () => dialogOpen(),
   log: m => console.log(m)
@@ -315,6 +333,17 @@ const pilotSight = () => {
     return p;
   });
 };
+// While the user still talks or types, what the turn will wait for is got ready here (core/prepare.js; POST
+// /api/talk/partial brings the signs): the screen's names, the pilot's process, the pointer, the picture.
+const preparing = createPrepare({
+  refresh: opts => sense.refresh(opts),
+  front: () => frontmost(),
+  cursor: () => cursorAt(),
+  pointer: () => pointerNow(),
+  picture: pilotSight,
+  warm: () => { if (pilotOn() && !pilot.running) pilot.warm(); },
+  dialogOpen: () => dialogOpen()
+});
 pilot.keepWarmWhile(voiceModeOn);
 const pilotOn = () => { try { return Boolean(pilotSettings().enabled); } catch { return false; } };
 /**
@@ -386,6 +415,8 @@ talk = createTalk({
   sightMode: () => pilotSettings().sight,
   rememberShot,
   pointer: () => pointerNow(),
+  preparing,
+  snapshot: () => sense.now(),
   // "vazgeç" with no job running stops the watchers (core/watcher.js)
   watchers,
   // a run that isn't the talk's own (a timer, the window's /api/run, the phone): the pilot only talks then
@@ -408,7 +439,7 @@ talk = createTalk({
       entry.error = controller.signal.aborted ? T('Durduruldu.', 'Stopped.') : err.message;
       return { type: 'error', message: entry.error, stopped: controller.signal.aborted };
     }).finally(() => { activeRun = null; remember(entry); });
-    return { done, abort: () => { requestStop('konuşma'); controller.abort(); } };
+    return { done, abort: () => cancelRun(controller, done) };
   },
   sideFast: async (text, { decision, onEvent }) => {
     const quick = await tryFast(text, onEvent, { decision });
@@ -580,9 +611,17 @@ const ROUTES = {
   'POST /api/run': handleRun,
   'POST /api/talk': handleTalk,
   'POST /api/talk/partial': async (req, res) => {
-    // the user talks over Handry: the screen is read now, before the sentence ends (at most once in 2 s)
-    sense.refresh({ minGapMs: 2000 });
-    sendJson(res, 200, talk.partial(JSON.parse((await readBody(req)).toString() || '{}').text || ''));
+    // The words so far, about once a second: { text, open } from voice mode (over: Handry is talking, then faster),
+    // { text, source: 'bar', brain } from the bar (typed, push to talk, after the wake word). They only decide what is
+    // got ready before the sentence ends (talk.prepare) and, over Handry's voice, whether it goes quiet; never kept.
+    const { text = '', source, brain, over = true } = JSON.parse((await readBody(req)).toString() || '{}');
+    const bar = source === 'bar';
+    if (bar) sense.want('bar', BAR_WANT_MS);
+    const said = bar ? { hushed: false } : talk.partial(String(text));
+    const ready = talk.prepare({ text: String(text), open: !bar, brainId: brain });
+    // (preparing is off: over Handry's voice the screen is read as before)
+    if (!ready.on && !bar && over) sense.refresh({ minGapMs: 2000 });
+    sendJson(res, 200, said);
   },
   'POST /api/talk/hush': (req, res) => sendJson(res, 200, { hushed: talk.hush() }),
   // instant words (S19): the list for the app in front (voice mode asks every 2 s), and one heard in the live words
@@ -608,9 +647,10 @@ const ROUTES = {
     sendJson(res, 200, { default: config().brain.default, brains: await listBrains(), claudeCode: { model: cc.model, effort: cc.effort, models: cc.models || [], efforts: cc.efforts || [] } });
   },
   'GET /api/setup': async (req, res) => sendJson(res, 200, await setupState()),
-  'POST /api/setup/install-claude': (req, res) => sendJson(res, 200, installClaude()),
-  'POST /api/setup/login-claude': (req, res) => sendJson(res, 200, loginClaude()),
-  'POST /api/setup/dismiss': (req, res) => sendJson(res, 200, dismissSetup()),
+  ...Object.fromEntries(['install', 'login', 'use', 'dismiss'].map(action => [`POST /api/setup/${action}`, async (req, res) => {
+    const r = setupRequest(action, JSON.parse((await readBody(req)).toString() || '{}'));
+    sendJson(res, r.status, r.body);
+  }])),
   'GET /api/log': (req, res) => sendJson(res, 200, { actions: recentActions(30) }),
   'GET /api/voice': (req, res) => sendJson(res, 200, { stt: sttStatus(), tts: ttsStatus() }),
   'POST /api/voice': handleVoice,
@@ -676,6 +716,18 @@ const ROUTES = {
     const r = await connectionsRequest('POST', JSON.parse((await readBody(req)).toString() || '{}'));
     sendJson(res, r.status, r.body);
   },
+  // Settings › Ekran (core/watcher.js): the watcher off / saver / fast, for the next one started
+  'GET /api/watcher/mode': (req, res) => sendJson(res, 200, { mode: watcherMode() }),
+  'POST /api/watcher/mode': async (req, res) => {
+    const { mode } = JSON.parse((await readBody(req)).toString() || '{}');
+    try { sendJson(res, 200, { mode: setWatcherMode(mode) }); } catch (err) { sendJson(res, 400, { error: err.message }); }
+  },
+  // Settings › Genel (core/background.js): a model works behind the user's window, off / on, from its next step
+  'GET /api/background': (req, res) => sendJson(res, 200, { mode: backgroundMode() }),
+  'POST /api/background': async (req, res) => {
+    const { mode } = JSON.parse((await readBody(req)).toString() || '{}');
+    try { sendJson(res, 200, { mode: setBackgroundMode(mode) }); } catch (err) { sendJson(res, 400, { error: err.message }); }
+  },
   // Settings › Voice (voice/gemini.js): Mac or Gemini voice, the Google AI key (Keychain; only ••••1234 comes back), try it
   'GET /api/voice/settings': async (req, res) => { const r = await voiceRequest('status'); sendJson(res, r.status, r.body); },
   'POST /api/voice/settings': async (req, res) => { const r = await voiceRequest('settings', JSON.parse((await readBody(req)).toString() || '{}')); sendJson(res, r.status, r.body); },
@@ -712,7 +764,7 @@ const ROUTES = {
     sendJson(res, 200, { ok: true });
   },
   // "Is this really our server?" The app asks before reusing whatever answers on its port.
-  'GET /api/ping': (req, res) => sendJson(res, 200, { jevis: true, name: APP_NAME, by: CREDIT, pid: process.pid, noAsk: noAsk() }), // noAsk: read-only ("⚡ Sormadan yap açık")
+  'GET /api/ping': (req, res) => sendJson(res, 200, { jevis: true, name: APP_NAME, version: currentVersion(), by: CREDIT, pid: process.pid, noAsk: noAsk() }), // version: the app doesn't use an older copy's server; noAsk: read-only ("⚡ Sormadan yap açık")
   // What Handry speaks now, what was chosen ("auto" follows the Mac), and the Mac's own language.
   'GET /api/language': (req, res) => sendJson(res, 200, { language: lang(), setting: languageSetting(), mac: macLanguage() }),
   'POST /api/language': handleLanguage,
@@ -781,9 +833,10 @@ const server = http.createServer(async (req, res) => {
       // (with the language the page shows: common.js puts in the English texts).
       const brand = encodeURIComponent(JSON.stringify({ ...APP, fox: FOX.name, wake: WAKE_LABEL, lang: lang(), language: languageSetting() }));
       const html = fs.readFileSync(filePath, 'utf-8')
-        .replaceAll('{{APP}}', APP.name).replaceAll('{{APP_DAT}}', APP.dative).replaceAll('{{APP_GEN}}', APP.genitive).replaceAll('{{FOX}}', FOX.name)
-        .replaceAll('{{COPYRIGHT}}', COPYRIGHT).replaceAll('{{HANDLE}}', HANDLE).replaceAll('{{AUTHOR_URL}}', AUTHOR_URL).replaceAll('{{REPO_URL}}', REPO_URL)
-        // the LinkedIn link only when there is one
+        .replaceAll('{{APP}}', APP.name).replaceAll('{{APP_DAT}}', APP.dative).replaceAll('{{APP_GEN}}', APP.genitive).replaceAll('{{APP_ACC}}', APP.accusative).replaceAll('{{FOX}}', FOX.name)
+        .replaceAll('{{VERSION}}', currentVersion()).replaceAll('{{COPYRIGHT}}', COPYRIGHT).replaceAll('{{HANDLE}}', HANDLE).replaceAll('{{AUTHOR_URL}}', AUTHOR_URL).replaceAll('{{REPO_URL}}', REPO_URL)
+        // each link only when there is one
+        .replace(/<span class="repo"[^>]*>[\s\S]*?<\/span>/g, REPO_URL ? m => m : '')
         .replace(/<span class="linkedin"[^>]*>[\s\S]*?<\/span>/g, LINKEDIN_URL ? m => m.replaceAll('{{LINKEDIN_URL}}', LINKEDIN_URL) : '')
         .replace('</head>', `  <meta name="jevis-token" content="${SESSION_TOKEN}">\n  <meta name="app-brand" content="${brand}">\n</head>`);
       res.writeHead(200, { 'Content-Type': contentType, 'Cache-Control': 'no-store' });
@@ -845,6 +898,7 @@ server.listen(PORT, HOST, () => {
   clearNoAsk(); // "sormadan yap" mode: a fresh start is the default again (asks on important things); only the app's menu turns it on
   clearTriggers(); // spoken triggers ("her 'sonraki' dediğimde …") last until removed or until Handry starts again
   console.log(T(`🤖 ${APP_NAME} hazır: http://localhost:${PORT}`, `🤖 ${APP_NAME} is ready: http://localhost:${PORT}`));
+  detectClaude().catch(() => {}); // signed in to Claude? the talker and the pilot ask this without waiting (signedOut)
   startScheduler({ run: runScheduled });
   startUpdateChecks({ busy: () => Boolean(activeRun) }); // once a day, signed, only the downloaded app (core/update.js); never during a job
   if (config().phone?.commands !== false) startPhoneCommands({ run: runPhone, shoot: () => screenshot({ fullScreen: true }), log: m => console.log(m) });

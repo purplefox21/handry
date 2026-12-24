@@ -50,7 +50,7 @@ applyLanguage();
 const SAY_TO = T(`${BRAND.dative || "Handry'ye"} söyle…`, `Tell ${APP_NAME}…`);
 
 const MODEL_NAMES = { 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-sonnet-5': 'Sonnet 5', 'claude-opus-5-5': 'Opus 5.5', 'claude-haiku-4-5': 'Haiku 4.5' };
-const BRAIN_NAMES = { 'claude-code': 'Claude Code', codex: 'Codex', anthropic: 'Claude API', openai: T('OpenAI uyumlu', 'OpenAI-compatible'), ollama: 'Ollama' };
+const BRAIN_NAMES = { 'claude-code': 'Claude', codex: 'ChatGPT', google: 'Gemini', anthropic: 'Claude API', openai: T('OpenAI uyumlu', 'OpenAI-compatible'), ollama: 'Ollama' };
 const ROUTE_NAMES = {
   volume: T('ses', 'volume'), mute: T('ses', 'volume'), music: T('müzik', 'music'), now_playing: T('çalan şarkı', 'now playing'), app_open: T('uygulama açma', 'opening an app'), app_quit: T('uygulama kapatma', 'quitting an app'),
   web_open: T('site açma', 'opening a site'), web_search: T('arama', 'search'), page_click: T('sayfada tıklama', 'clicking on the page'), dark_mode: T('görünüm', 'appearance'), lock_screen: T('ekran kilidi', 'screen lock'), screenshot: T('ekran görüntüsü', 'screenshot'),
@@ -73,8 +73,9 @@ function pathText(ev, modelNames = {}) {
   // the talker's own steps on the screen (core/act.js); handed on to Claude it is Claude's line below
   if (ev.act) return `${T('Hızlı beyin', 'Fast brain')}${ev.steps > 1 ? ` · ${ev.steps} ${T('adım', 'steps')}` : ''}`;
   if (ev.fast) return `${T('Hızlı yol', 'Fast path')}${ev.fastVia === 'jev' ? ' (Jev)' : ''}${ev.steps > 1 ? ` · ${ev.steps} ${T('adım', 'steps')}` : ''}`;
-  if (ev.learnedReplay) return `${T('Öğrenilmiş yol', 'Learned way')}${ev.brain ? ' + Claude' : ''}`;
+  if (ev.learnedReplay) return `${T('Öğrenilmiş yol', 'Learned way')}${ev.brain ? ` + ${BRAIN_NAMES[ev.brain] || 'Claude'}` : ''}`;
   if (ev.recipe) return `${T('Tarif', 'Recipe')}: ${ev.recipe}`;
+  if (ev.brain && ev.brain !== 'claude-code') return BRAIN_NAMES[ev.brain] || ev.brain;
   if (ev.brain) return `Claude${modelNames[ev.model] ? ` (${modelNames[ev.model]})` : ''}`;
   return '';
 }

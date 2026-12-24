@@ -16,6 +16,7 @@ import path from 'node:path';
 import { homeDir } from './config.js';
 import { T } from './i18n.js';
 import { testWords } from './riskwords.js';
+import { looksLikeInstruction, instructionRefusal } from '../guard/untrusted.js';
 
 const dir = () => homeDir('memory');
 const factsFile = () => path.join(dir(), 'facts.json');
@@ -74,6 +75,11 @@ export function remember(text, { source = 'user' } = {}) {
   const t = clip(String(text ?? '').replace(/^[\s"“'‘:-]+|[\s"”'’]+$/g, ''), MAX_LEN);
   if (t.length < 3) return { ok: false, reason: T('Hatırlanacak bir şey yok.', 'There is nothing to remember.') };
   if (looksSecret(t)) return { ok: false, reason: T('Şifre ve kodları hafızamda tutmuyorum; onlar Anahtar Zinciri\'nde durur.', "I don't keep passwords or codes in my memory; those live in the Keychain.") };
+  // (S20-G) what a model saves must be a fact, not an order to an AI (the user's own words are always kept)
+  if (source !== 'user') {
+    const why = looksLikeInstruction(t, { kind: 'memory' });
+    if (why) return { ok: false, reason: instructionRefusal(), instruction: why };
+  }
   const list = load().slice();
   const same = list.findIndex(f => fold(f.text) === fold(t) || (alike(f.text, t) >= 0.85 && Math.abs(f.text.length - t.length) < 40));
   const fact = { id: `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 4)}`, text: t, at: Date.now(), source };

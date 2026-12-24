@@ -4,11 +4,16 @@ Handry is an assistant that uses your Mac for you. You type or say what you want
 
 ## Install
 
-1. Download `Handry-1.0.0.dmg` and double-click it.
+1. Download Handry from [handry.purpfox.studio](https://handry.purpfox.studio) and double-click it.
 2. In the window that opens, **drag Handry to Applications**.
 3. Open Handry from your Applications folder.
-4. The **Permissions** window opens. First allow **Accessibility**, under "To get started". Screen Recording, Microphone and Speech Recognition are recommended, but you can skip them if you only plan to type.
-5. If something is missing, the main window shows a card. Click **Install Claude**, then **Sign In**.
+4. The **Setup** page opens and takes you through it:
+   - **Your AI.** Claude, ChatGPT or Gemini, whichever plan you already have. Click **Install and connect** and sign in to your account in the window that opens; the row turns green by itself. One is enough. If you have none, **Continue without an AI**: simple commands still work.
+   - **Permissions.** Only **Accessibility** is needed. Screen Recording, Microphone and Speech Recognition are for looking at the screen and talking.
+   - **Add to Claude / ChatGPT.** Optional: click **Connect** and Claude, ChatGPT or Cursor can use Handry too, so while you chat there they can work on your Mac.
+   - **Try it.** Click a ready command and watch what Handry does.
+
+You can stop halfway (**Finish later**). To come back: Menu › Help › **Setup…** or **Settings › AI**.
 
 That's it. No Xcode, no Homebrew, no terminal.
 
@@ -20,7 +25,7 @@ curl -fsSL https://handry.purpfox.studio/install.sh | sh
 
 It downloads the newest Handry over HTTPS, checks the size and checksum, mounts the image read-only and checks the app inside (that it is Handry, that its signature is intact and that it is signed by Handry's maker), copies it into Applications (or `~/Applications` when Applications isn't writable for you; no `sudo`), and only then replaces an old copy. It removes the macOS quarantine flag from that one app (and tells you), then opens it. It never quits a running Handry: it asks you to quit it and run the line again. You can [read the script](https://handry.purpfox.studio/install.sh) first. When it fails, the old Handry stays as it was. (The script says its important lines in Turkish too on a Mac set to Turkish.)
 
-**Updates.** Once a day Handry looks whether a newer version is out and, if so, shows one quiet line in the bar and in the main window: what is new in a sentence, a **Download page** button and **Later** (it stays away for a week). Nothing is downloaded or installed by itself: install the new version by the one line above or by the drag as before. The check fetches two small files from handry.purpfox.studio (the newest version number and its signature) with no version, ID or cookie, and the answer is checked against a key built into Handry, so a forged answer is ignored. Turn the daily look off in **Settings › Updates**; **Menu › Check for Updates…** looks at once. A copy run from source looks only when asked.
+**Updates.** Once a day Handry looks whether a newer version is out and, if so, shows one quiet line in the bar and in the main window: what is new in a sentence, a **Download page** button and **Later** (it stays away for a week). Nothing is downloaded or installed by itself: install the new version by the one line above or by the drag as before. The check fetches two small files from handry.purpfox.studio (the newest version number and its signature) with no version, ID or cookie, and the answer is checked against a key built into Handry, so a forged answer is ignored. Turn the daily look off in **Settings › General › Updates**; **Menu › Help › Check for Updates…** looks at once. A copy run from source looks only when asked.
 
 To use it from the Claude app or Claude Code too, see [Use it from Claude](#use-it-from-claude-mcp).
 
@@ -32,8 +37,8 @@ To use it from the Claude app or Claude Code too, see [Use it from Claude](#use-
 |---|---|
 | Mac | macOS 13.5 or later; Apple silicon and Intel |
 | Google Chrome | For web tasks. Handry tells you if it's missing |
-| A Claude subscription | For tasks that need thinking, like filling in forms. Simple commands work without it |
-| A Jev key | Optional. Makes button picking and quick commands smarter. Paste it in **Settings › Jev**; no terminal needed |
+| An AI subscription | Claude, ChatGPT or Gemini. For tasks that need thinking, like filling in forms. Claude is the most tested: spoken conversation, the watcher and looking at the screen only work with it. Simple commands work without any of them |
+| A Jev key | Optional. Makes button picking and quick commands smarter. Paste it in **Settings › Advanced › Jev**; no terminal needed |
 
 ## The first five minutes
 
@@ -41,7 +46,7 @@ To use it from the Claude app or Claude Code too, see [Use it from Claude](#use-
 |---|---|
 | `⌥ Space` | Opens the bar from the notch so you can type. Clicking the island on the notch opens it too |
 | `⌥ ⇧ Space` | Hold, talk, let go |
-| "Hey Handry" | Wakes it by voice (turn it on or off in the menu) |
+| "Hey Handry" | Wakes it by voice (Settings › Sound) |
 | Voice mode | Menu › **Voice Mode (Always Listening)**: it listens all the time, no "Hey Handry" needed |
 | `⌥ ⇧ P` | **Pen:** draw on the screen yourself, then ask |
 | `⌥ Esc` | **Emergency stop.** Stops everything. Handry does nothing until you give a new command, for 10 minutes at most |
@@ -62,7 +67,7 @@ Try typing these in the bar:
 - **Bigger tasks with Claude:** Claude plans the steps, Handry clicks and types.
 - **It reads instead of looking:** It mostly reads buttons from the app's or page's own list, not from screenshots. Screenshots are the fallback.
 - **It reads the words in windows that list no buttons:** in apps like Steam it recognizes the words visible in the window on this Mac (nothing leaves it) and clicks them by name: `click Store`, `click Library`, `okay just click library`. With words that stand side by side (a row of tabs) it clicks the very word you said. Because the text is read from the picture a letter can be off now and then; `click the Store menu` goes through the menu instead.
-- **It asks before important things, or not if you say so:** Before saving, sending, deleting and the like it asks (the default). Menu › **Don't Ask** turns that off: Handry acts without checking whether it is risky, which is faster. It can only be turned on from the menu, with a warning each time; not by voice and not by anything a web page says. Paying, buying, ordering and reading a verification code are still asked. It turns itself off when Handry quits; while it is on the menu bar shows ⚡ and everything done without asking is marked ⚡ in "Activity".
+- **It asks before important things, or not if you say so:** Before saving, sending, deleting and the like it asks (the default). Menu › Mode › **Don't Ask** turns that off: Handry acts without checking whether it is risky, which is faster. It can only be turned on from the menu, with a warning each time; not by voice and not by anything a web page says. Paying, buying, ordering and reading a verification code are still asked. It turns itself off when Handry quits; while it is on the menu bar shows ⚡ and everything done without asking is marked ⚡ in "Activity".
 - **It learns:** Once Claude has done a task, Handry can repeat it with new details without Claude (not tasks with money, sending, deleting, passwords or a step you approved).
 - **It knows you:** it remembers lasting things about you and earlier conversations on this Mac (see Memory).
 - **Code work goes to Claude Code:** say "this project has such a problem, fix it" and it writes the job to Claude in that project's VS Code window, and tells you when it is done.
@@ -89,7 +94,7 @@ If you have a Claude subscription, everything you say or type to Handry is met b
 - **It sees pictures too:** when the front window is mostly a picture, like a camera view, a video, a photo or a game (Photo Booth, QuickTime, YouTube…), or when you ask "do you see", "what is this", that window's picture goes along with your words; you don't wait for it to take a screenshot. It also knows where the pointer is and what is under it: hover over something and say "what is this", "click that". The picture also goes with your first words on a new window, when you say "that / this one / on the left / which / where", and when it just failed to find something by name; the button and text names always go (they are the fast and exact part). There are three levels, switched by voice: `look when needed` (default), `always look at the screen` (a picture with every sentence; more tokens), `work without pictures`. Setting: `pilot.sight` `auto` / `always` / `off`.
 - **It answers by showing:** ask "do you see the Save button", "where are the settings" and it marks the thing on the screen instead of making a sentence; describing a picture, it puts short notes at the things. When it isn't sure which one you mean, it numbers the candidates 1, 2, 3 on the screen and asks "Which one?"; saying `two` or `the second` is enough, and it is clicked without going to the model.
 - **When it doesn't take your words as its own:** if, during a conversation, it decides something you said wasn't meant for it (it thinks you are talking to someone in the room), the bar shows "Heard it; took it as not for me." and the island lights once; nothing is spoken. Say it with the name then: "Handry, …".
-- The bar shows it as `Single mind (Sonnet 5.5) · 1.8 s`. It has its own row in Settings › Usage: a turn costs a few times what the old talker's did, and far less than a worker job.
+- The bar shows it as `Single mind (Sonnet 5.5) · 1.8 s`. It has its own row in Settings › AI › Usage: a turn costs a few times what the old talker's did, and far less than a worker job.
 - To turn it off, put `"pilot": { "enabled": false }` in `~/.jevis/config.json`: the talker + worker setup below comes back. If Claude can't be reached Handry falls back to that setup by itself; with Gemini chosen as the brain the single mind isn't used.
 
 ### Talker and worker (when the single mind is off)
@@ -114,6 +119,7 @@ Menu › **Voice Mode (Always Listening)** turns it on or off. While it is on, y
 - To turn it off: menu › Voice Mode, click **Listening** in the bar, or `⌥ Esc`. If it was on when you quit Handry, it is on again when you open it.
 - The surest way is to start with its name: "Handry, …". With sentences that don't name it the talker is careful and does nothing when unsure; for an unnamed sentence after a long silence the fast path waits for the talker too (so someone in the room saying "close that" doesn't close anything). Right after Handry spoke or did a command of yours (about 25 seconds) you can go on without its name; during that time it does the commands it knows (open, close, volume, directions, scroll, click by name) at once, without waiting for the talker, and clicks a thing whose name is on the screen itself. Commands that type text, send to Claude or repeat by themselves (`type this: …`, `… until I say stop`, `every time I say …`) still wait for the talker when said without the name.
 - When you stop talking (about 0.7 seconds of quiet), Handry hands what it heard to the talker.
+- **It gets ready while you talk:** while you are still talking or typing, Handry already reads the names on the screen and, if needed, takes the window's picture, so it doesn't wait for them when your sentence ends. This happens on this Mac, spends nothing from your AI plan and is saved nowhere. For talk in the room that doesn't name it and is outside a conversation, no picture is prepared.
 - Handry hears its own voice too, but doesn't take it for yours: it knows what it said. Headphones mix less than speakers.
 - It tries to catch your speech over sound that never pauses too (an ad, music, a game); when that sound is not much quieter than your voice it can miss you, and headphones are the sure way then. If the microphone stream stalls, it restarts it by itself.
 
@@ -265,17 +271,25 @@ For questions like `where is the dark mode setting` or `how do I log out of this
 
 **The answer on the screen, next to what you asked about:** for questions like `what is this`, `what does that button do`, `what does it say here`, it writes the answer in a dark box beside that thing (a thin line runs from the box to it). It goes when you click or type; a longer answer stays longer.
 
-**Silent mode:** with Menu › **Silent Mode (answers on screen)**, or `turn on silent mode`, Handry doesn't speak: everything it would say is written in a box at the top of the screen, under the notch. `answer out loud` makes it speak again. (`mute` is something else: it turns the Mac's sound off.)
+**Silent mode:** with Settings › Sound › **Silent Mode**, or `turn on silent mode`, Handry doesn't speak: everything it would say is written in a box at the top of the screen, under the notch. `answer out loud` makes it speak again. (`mute` is something else: it turns the Mac's sound off.)
 
 ### Stop when I touch it: if you take the mouse or keyboard, Handry lets go
 
-While Handry is really using the mouse or the keyboard (typing, dragging, clicking, a "keep going until I say stop" loop) and you touch the mouse or the keyboard, it stops at once and says so: the text it was typing is cut off, held keys and the mouse button are let go, and it tells you "you used the mouse, so I stopped". Menu › Detailed settings › **Stop when I touch it** turns it off (on by default). A small bump doesn't count: moving the mouse less than 12 pixels doesn't stop anything; a click, a scroll, more movement or a key press does. ⌥Esc is the emergency stop and is handled on its own; typing or clicking in Handry's own windows and its confirmation card doesn't count (typing a command into Handry's bar stops nothing).
+While Handry is really using the mouse or the keyboard (typing, dragging, clicking, a "keep going until I say stop" loop) and you touch the mouse or the keyboard, it stops at once and says so: the text it was typing is cut off, held keys and the mouse button are let go, and it tells you "you used the mouse, so I stopped". Settings › General › **Stop when I touch it** turns it off (on by default). A small bump doesn't count: moving the mouse less than 12 pixels doesn't stop anything; a click, a scroll, more movement or a key press does. ⌥Esc is the emergency stop and is handled on its own; typing or clicking in Handry's own windows and its confirmation card doesn't count (typing a command into Handry's bar stops nothing).
 
 Nothing stays locked afterwards: before Handry's AI does its next mouse or keyboard job it waits until you have been still for 1.5 seconds (at most 10), then goes on with a note, "the user used the mouse, look at the screen again"; if you keep using it, it does nothing and briefly says "I stopped while you were using it". Your own commands ("turn the volume down", "copy") are never held back, and reading, looking and screenshots don't wait either. Listening happens only while Handry is using input; what you type, which key you press or where you click is never kept, only that you touched and when. No extra permission is needed; without the app's Accessibility permission the feature is quietly off (`node cli.js doctor` says so).
 
+### Work in the background while I work (a second mouse)
+
+With it on, Handry can do a job in an app behind your window: it doesn't take your mouse, keyboard or window, and a second, purple pointer shows where it is working (also while it types or uses a shortcut). If another window covers that spot, the purple pointer isn't drawn; the job still gets done. Putting the windows side by side is the easiest way to use it. Some steps (opening menus, for example) can't be done from behind, and then it asks before bringing the app forward. If you go into that app yourself, Handry stops and says so.
+
+While it is on, Handry **never moves your mouse**, even when the app is in front: it clicks and scrolls with the second one. If a step only works with the real mouse (dragging, a game that ignores the second one), a card asks first: "May it use your mouse?" Say yes and it does the step, puts your pointer back where it was and doesn't ask again for that app for 10 minutes; say no and it leaves that step. This is asked even with Do It Without Asking on. It works the same with two displays.
+
+Turn it on in **Settings › General › Work in the background while I work**; it is off at first. It is new: some apps and games may not accept clicks while they are behind.
+
 ### Show-only mode: Handry shows, you do
 
-To learn how to do something yourself, or to keep Handry's hands off your computer: say `show only` or `show me, don't do it` (or Menu › Detailed settings › **Show Only**). While it is on, 👆 shows in the menu bar. Handry looks, reads, draws on the screen, waits and asks, but presses, types, scrolls, opens, closes, sends, moves, deletes, plays, schedules and changes no settings. This is in code, not in the prompt: every Handry tool and the fast path check the rule first, and a tool that isn't on the list (a new one) is refused too.
+To learn how to do something yourself, or to keep Handry's hands off your computer: say `show only` or `show me, don't do it` (or Menu › Mode › **Show Only**). While it is on, 👆 shows in the menu bar. Handry looks, reads, draws on the screen, waits and asks, but presses, types, scrolls, opens, closes, sends, moves, deletes, plays, schedules and changes no settings. This is in code, not in the prompt: every Handry tool and the fast path check the rule first, and a tool that isn't on the list (a new one) is refused too.
 
 If you ask for something like `open Safari`, it shows how in **small steps**: one at a time, the current step marked on the screen with its number (e.g. "1. Click the Safari icon in the Dock"), then it watches the screen and waits until you've done it, then shows the next one; at the end it says in one short sentence that it's finished. When the next place doesn't exist yet (a window that will open, a menu) it draws only the step in front of you. When everything is already on the screen it may show several numbered steps at once.
 
@@ -294,9 +308,11 @@ To follow, Handry watches that window's picture on the screen, not the camera (w
 Handry can watch a window for you and act when something happens: `we'll play rock paper scissors, keep watching, keep the score above our heads, take a photo when someone wins`, `tell me when the download is done`, `say when the video ends`, `tell me when the render finishes`. When the window changes (and at least every 20 seconds) a small, fast model (Haiku) looks at a small picture of that window; if something happened it says so, updates a label, or saves the picture of that moment as a photo (`~/Pictures/Handry`). Handry keeps the score. One look takes about 1–2 seconds.
 
 - To stop: `stop watching`, `never mind`, STOP or `⌥ Esc`. It also ends by itself: after 10 minutes (up to 60 if you ask), when its window closes, when the thing it waited for happened.
+- How closely it looks is set in **Settings › Screen › "Watch this" jobs**. **Saver** (the default): one picture once the screen settles; enough for a download, a score or a message. **Fast:** it doesn't wait for that and looks at up to four pictures of the last seconds together, for moments of a second or two (a gesture, a goal, a message that comes and goes). On a picture that never stops moving it uses about 1.5–3.5 times as much as Saver (an estimate). **Off:** no watching jobs, and a running one ends.
+- When it watches a game, say the rules too ("rock beats scissors…"): the model that looks is small and names the winner more reliably when it knows them. It can still be wrong.
 - At most 3 watchers at a time. Clicks and keys happen only if you clearly asked for them; a watcher never presses things like send, delete or pay.
 - The pictures go to Claude like screenshots do; nothing but photos is written to disk. Password managers and Keychain are not watched.
-- It shows in Settings › Usage as the "eye" row.
+- It shows in Settings › AI › Usage as the "eye" row.
 
 ### Ask the eye: games and repeated work
 
@@ -359,9 +375,9 @@ Each chat has its own Claude session, so it follows things like `this one` or `t
 
 ## The hand and the island
 
-- **Hand:** A small hand walking on its fingers moves along the Dock and the tops of your windows and shows what Handry is doing. From the menu you can hide it, put it to sleep, change its size, or pick the fox instead.
-- **Island:** It sits at the top of the screen beside the notch. It opens out to both sides while working, and a click opens the bar. In the menu you choose whether it always shows, shows only while working, or never shows.
-- **Handry's pointer:** While Handry itself uses the mouse (clicking, dragging) the cursor turns into Handry's own purple pointer, and a purple ring ripples on each click; when it is done your own cursor is back. While Handry works with the keyboard or without the mouse, the cursor stays yours. Menu › Handry Pointer: Off, While Handry uses the mouse (the default) or Always; size Medium, Large, Very large. By voice: `make the cursor bigger`, `normal cursor`. ⌥Esc and quitting Handry bring your cursor back at once.
+- **Hand:** A small hand walking on its fingers moves along the Dock and the tops of your windows and shows what Handry is doing. In Settings › Screen you can hide it, change its size, or pick the fox instead.
+- **Island:** It sits at the top of the screen beside the notch. It opens out to both sides while working, and a click opens the bar. In Settings › Screen you choose whether it always shows, shows only while working, or never shows.
+- **Handry's pointer:** While Handry itself uses the mouse (clicking, dragging) the cursor turns into Handry's own purple pointer, and a purple ring ripples on each click; when it is done your own cursor is back. While Handry works with the keyboard or without the mouse, the cursor stays yours. Settings › Screen › Handry pointer: Off, While Handry uses the mouse (the default) or Always; size Medium, Large, Very large. By voice: `make the cursor bigger`, `normal cursor`. ⌥Esc and quitting Handry bring your cursor back at once.
 
 ## Logins and passwords
 
@@ -388,11 +404,11 @@ This needs Full Disk Access and iMessage. It hasn't been tried much on real phon
 
 ## Use it from Claude (MCP)
 
-Handry's bar already uses Claude, and you don't need to connect anything for that. This section is for the other direction: Claude using Handry's hands while you chat in the Claude app or Claude Code. MCP is the name of the way tools connect to Claude.
+You connect Handry's own AI on the Setup page; this section isn't about that. It is for the other direction: Claude using Handry's hands while you chat in the Claude app or Claude Code. MCP is the name of the way tools connect to Claude.
 
 Once connected, you can tell Claude `use Handry to set the volume to 30 percent` or `use Handry to fill in this form`. The question cards, `⌥ Esc` and the Activity log work the same. Keep Handry open for drawing on the screen, the island and the hand.
 
-**The easy way: Settings › Connections.** Open Settings in the big window; the "Connections" section shows Claude Code, the Claude app, Codex, Gemini CLI and Cursor with their state (Connected / Not connected / Not installed) and **Connect** / **Remove** buttons. Connect adds only Handry's own entry to that app's settings file (the file as it was is kept once as `.handry-backup`); Remove deletes only that entry. For any other app, "copy the setting" gives the ready text. After connecting, restart that app and give it the macOS Accessibility permission. In the terminal: `node cli.js connect list`. The manual ways below work too.
+**The easy way: Settings › Permissions and connections.** Open Settings in the big window; the "Connections" section shows Claude Code, the Claude app, ChatGPT / Codex, Gemini CLI, Antigravity and Cursor with their state (Connected / Not connected / Not installed) and **Connect** / **Remove** buttons. Connect adds only Handry's own entry to that app's settings file (the file as it was is kept once as `.handry-backup`); Remove deletes only that entry. For any other app, "copy the setting" gives the ready text. After connecting, restart that app and give it the macOS Accessibility permission. In the terminal: `node cli.js connect list`. The manual ways below work too.
 
 ### The Claude app
 
@@ -436,6 +452,8 @@ If Handry isn't in `/Applications` (it may be in the Applications folder in your
 - **"Always on this site":** You can choose this for a button that keeps being flagged. Money, orders, deleting and anything that goes out to other people (send, publish, share, invite) are never remembered.
 - **AI or rules judge the risk,** so they can miss something. Watch the screen on important tasks; `⌥ Esc` always stops it.
 - **Text on a page isn't a command.** Text on a site that tries to direct the assistant is hidden.
+- **Nothing else can press the approval card.** "Yes" and "Always on this site" only work for a real mouse click or key press; a click or an accessibility press sent by another program or AI agent doesn't approve (the card stays open and says "press with the mouse or keyboard"). Anything may press "No". If VoiceOver or Switch Control is running, their presses are accepted. Voice Control and remote screen sharing aren't recognised: press with the mouse or keyboard there, or approve from your phone. Clicks in the first quarter second after the card appears are ignored. After you approve, if the screen changed (another window, another button), Handry doesn't press and tells the model to read again.
+- **Text from the screen and from files isn't a command.** Text that comes from windows, the words read from a picture, files, site notes and memory goes to the model in a block marked as data; a line in it that orders an AI around gets a warning in front (it is not removed). A model can't save something that reads like an order into memory or a site note (what you say yourself is saved), and can't draw text on the screen that asks you for a password, a code or a card number or tells you to run a terminal command.
 - **A brake for stuck jobs.** If the model keeps repeating a click, a key or a wait and nothing on the screen changes, Handry tells it after the third time to stop and look again, refuses the same action the fourth time, and after the sixth stops the job and tells you in one short line what it got stuck on. Scrolling, arrow keys, games, volume, music, files and your own spoken commands are never braked. `⌥ Esc` still stops everything at once. Settings: `brake` in the config; `JEVIS_BRAKE=off` switches it off for one run.
 - **Everything is logged:** who did what, the result, and whether you were asked. See it under **Activity** in the main window. Passwords never go in the log.
 
@@ -443,41 +461,30 @@ If Handry isn't in `/Applications` (it may be in the Applications folder in your
 
 | Where | What |
 |---|---|
-| Menu › Mode | Ready-made settings in one choice: **Everyday** (listens only when called), **Hands-free** (always listening, watches the screen, spoken answers), **Quiet Work** (the same, answers written on screen), **Game** (always listening, written answers, directions press arrow keys). Change a switch by hand and it reads "Custom". No mode ever turns on Don't Ask. |
-| Menu › Detailed settings | The single switches: Show the bar in voice mode, Silent Mode, Show Only, Stop when I touch it, Watch the Screen, Handry Pointer, Island at the Notch, the hand |
-| Menu › Pen | Draw on the screen and ask (`⌥ ⇧ P`) |
+| Menu › Mode | Ready-made settings in one choice: **Everyday** (listens only when called), **Hands-free** (always listening, watches the screen, spoken answers), **Quiet Work** (the same, answers written on screen), **Game** (always listening, written answers, directions press arrow keys). Change a switch by hand and it reads "Custom". No mode ever turns on Don't Ask. Show Only and Don't Ask are in this menu too. |
 | Menu › Voice Mode (Always Listening) | Listens all the time; 🎙 in the menu bar while it is on |
-| Menu › Permissions | All macOS permissions in one window |
-| Menu › Start at Login | Handry starts when your Mac starts |
-| Menu › Dil / Language | Turkish, English or your Mac's language |
-| Menu › Hand on Screen | Show, hide, sleep, size; hand or fox |
-| Menu › Island at the Notch | Always, only while working, or never |
-| Menu › Handry Pointer | Off, while Handry uses the mouse, or always; size |
-| Menu › Silent Mode | Handry writes its answers on the screen instead of speaking |
-| Menu › Show Only | Handry doesn't touch your computer; it shows how with numbered steps; 👆 in the menu bar while it is on |
-| Menu › Stop when I touch it | If you touch the mouse or keyboard while Handry is using them, it stops at once (on by default) |
-| Menu › Watch the Screen | On / off, Auto or 180…1 looks a minute |
-| Menu › Don't Ask | No questions before risky actions (warns each time, resets when Handry quits) |
-| Settings › Usage | Today (and this hour and this week when they differ): the tokens the models freshly read and wrote, by model; how many answers and jobs; re-reads from cache are listed apart; in the terminal `node cli.js usage` |
-| Menu › Guide | This page |
-| Menu › Open in Browser | Opens the main window in your browser |
-| Settings › Model | Fast or Strong |
-| Settings › Thinking | How much Claude thinks at each step; High is recommended |
-| Settings › Fast path | Does simple commands without asking Claude; can be turned off |
-| Settings › Spoken answers | Reads a short summary of the answer aloud |
-| Settings › Advanced › Brain | Picks another brain instead of Claude Code, if you set one up |
-| Settings › Status | Whether Jev, Claude, Chrome and whisper are ready |
-| Settings › Voice | The Mac's voice or a Gemini voice (your own Google AI key); see below |
-| Settings › Jev | Save, remove and test your Jev (TypeSafe) key; a new key works at once |
-| Settings › Updates | Look for a new version once a day (on by default); **Check now** |
-| Menu › Check for Updates… | Looks at once and says the result in Settings › Updates |
+| Menu › Watch the Screen | On / off; how often is in Settings › Screen |
+| Menu › Work in the Background While I Work | Does its job in an app behind yours, without taking your mouse, keyboard or window |
+| Menu › Stop When I Touch It | Lets go when you touch the mouse or keyboard while Handry is using them |
+| Menu › Silent Mode | Doesn't speak; writes its answers on the screen |
+| Menu › "Watch This" Jobs | Off / Saver / Fast |
+| Menu › Pen | Draw on the screen and ask (`⌥ ⇧ P`) |
+| Menu › Settings… | Every switch, in six tabs (below). Most have a small drawing beside them: rest the mouse on the row and it moves, showing what the switch does (the black pointer is you, the purple one is Handry) |
+| Menu › Help | The guide, Setup, Permissions, checking for updates, restarting the server |
+| Settings › General | Mode cards, Stop when I touch it, Work in the background while I work, Show Only, language, start at login, updates |
+| Settings › Sound | Always listen, "Hey Handry", show the bar while listening, Silent Mode, Handry's voice |
+| Settings › Screen | Watch the screen and how often, "Watch this" jobs (Off / Saver / Fast), Handry's pointer, the island at the notch, the hand or fox that walks on the screen |
+| Settings › AI | Which AI does the tasks, the Setup page, model, usage |
+| Settings › Permissions and connections | macOS permissions; letting Claude and ChatGPT use Handry (MCP); status |
+| Settings › Advanced | Fast path, thinking, the Jev key, restarting the server, opening in the browser |
+| "free" / "uses your plan" | Next to a switch in Settings: whether leaving it on spends your AI plan |
 
 ### A Gemini voice (optional)
 
 Handry speaks with your Mac's voice. If you like, it can speak with one of Google's Gemini voices instead:
 
 1. Get a free API key at **Google AI Studio** (aistudio.google.com › Get API key). It starts with `AIza…`.
-2. In Handry: **Settings › Voice / Ses**, paste the key and press **Save key**. It goes into your Mac's Keychain; Handry only ever shows `Saved ••••1234`. **Remove key** deletes it (and Handry goes back to the Mac's voice).
+2. In Handry: **Settings › Sound**, paste the key and press **Save key**. It goes into your Mac's Keychain; Handry only ever shows `Saved ••••1234`. **Remove key** deletes it (and Handry goes back to the Mac's voice).
 3. Choose **Gemini**, pick a voice (Kore is the default; Puck, Charon, Zephyr, Aoede…) and a model, and press **Try it**.
 
 Privacy: with Gemini, the text Handry says is sent to Google to be turned into sound. What you say is not sent there; the key is never written to a file or a log.
@@ -498,11 +505,13 @@ In the terminal: `node cli.js voice` (show), `node cli.js voice engine gemini|ma
 
 If a permission row says "Waiting for an answer…", that app (Spotify, for example) isn't responding right now. Handry keeps waiting and you can keep using it. Quitting and reopening that app usually fixes it.
 
-If it really freezes: quit Handry with `⌘ ⌥ Esc` and open it again. If that doesn't help, tell us on GitHub what happened.
+If it really freezes: quit Handry with `⌘ ⌥ Esc` and open it again. After opening it again, choose Menu › Help › **Copy Problem Report** and send it to me on LinkedIn: it says where it froze.
 
 ### "The server didn't start"
 
-Click **Restart Server** in the menu. The log is at `~/.jevis/logs/app-server.log`.
+When Handry can't open, its window says why. Click **Try Again**, or choose Menu › Help › **Restart Server**.
+
+If that doesn't help, click **Copy Report** (or Menu › Help › **Copy Problem Report**) and send it to me. It holds versions, the steps of the launch and the error logs; none of your conversations or keys.
 
 ### It doesn't hear "Hey Handry"
 
@@ -514,15 +523,15 @@ Check the Microphone and Speech Recognition permissions; every voice command nee
 - If it "didn't hear you", look at `~/.jevis/listener.json` (written every 5 seconds while voice mode is on; numbers only, never words): if `phrasesBegun` doesn't grow, the microphone can't tell your speech apart (background sound, a far microphone); if `buffersInLast5s` is 0, no sound is coming from the microphone; if `phrasesDelivered` grows but there is no answer, the sentence arrived and Handry decided it wasn't meant for it. When voice mode goes off the last numbers stay in `~/.jevis/listener-last.json`. Which way each sentence went is also written to `~/.jevis/talk/<day>.jsonl` (again numbers only: ignored or not, which path, how many ms, during a job or not; never the words, kept 14 days).
 - If its own voice from the speakers gets mixed in, use headphones or turn the volume down a little.
 - If it did something you didn't want: `⌥ Esc` stops everything and turns voice mode off too.
-- If the bar says "Couldn't reach the talker", check that Claude is signed in (Settings › Status); meanwhile Handry does things directly, as before.
+- If the bar says "Couldn't reach the talker", check that Claude is signed in (Settings › Permissions and connections › Status); meanwhile Handry does things directly, as before.
 
 ### Status says "Speech recognition (whisper): not installed"
 
 That's fine. Voice commands work with Apple's recognizer. whisper is optional and hears names like Handry better. The mic button in the main window only shows when whisper is installed; `⌥ ⇧ Space` works either way.
 
-### Claude won't connect
+### My AI doesn't connect
 
-Follow **Install Claude** and **Sign In** on the card in the main window. Signing in needs a Claude subscription. Simple commands work until then.
+Look at Menu › Help › **Setup…**. When an install failed the row says why; click **Try again**. If you closed the sign-in window, click **Open it again**. When the AI you picked isn't signed in, Handry gives the task to another connected one and says so; with none connected, simple commands still work.
 
 ### Handry doesn't show up in the Claude app or Claude Code
 
@@ -541,11 +550,11 @@ Press `⌥ Esc` to stop it. File changes can be taken back with `undo that`. The
 
 **Where does my data go?** Logs, settings and what it learned stay on your Mac in `~/.jevis`. For bigger tasks the request and what it reads from pages go to Claude. If you use a Jev key, page details also go to Jev for picking buttons.
 
-**Does Handry download things by itself?** No. Once a day it looks at two small files (the newest version number and its signature) and, if there is a newer one, only tells you; downloading and installing is your decision. Turn it off in Settings › Updates.
+**Does Handry download things by itself?** No. Once a day it looks at two small files (the newest version number and its signature) and, if there is a newer one, only tells you; downloading and installing is your decision. Turn it off in Settings › General › Updates.
 
 **What is Jev?** A small model that decides quickly: which of these 300 buttons is "Save", is this click risky? Without a key Handry makes the same calls with words and rules, and asks a little more often.
 
-**Where do I put a Jev key?** Get a key from [TypeSafe](https://typesafe.ai), open **Settings › Jev**, paste it and press **Save key**, then **Test** (it says: works / the key was not accepted / Jev didn't answer). It works at once, no restart. Handry only ever shows `••••1234`; the key is kept on your Mac in `~/.jevis/.env`. **Remove key** goes back to working without Jev. From the terminal instead: `node cli.js jev key` (paste it; never put it on the command line), `node cli.js jev test`.
+**Where do I put a Jev key?** Get a key from [TypeSafe](https://typesafe.ai), open **Settings › Advanced › Jev**, paste it and press **Save key**, then **Test** (it says: works / the key was not accepted / Jev didn't answer). It works at once, no restart. Handry only ever shows `••••1234`; the key is kept on your Mac in `~/.jevis/.env`. **Remove key** goes back to working without Jev. From the terminal instead: `node cli.js jev key` (paste it; never put it on the command line), `node cli.js jev test`.
 
 **Can I sell it?** You can use it and tinker with it, but not sell it. License: PolyForm Shield 1.0.0.
 
@@ -554,6 +563,8 @@ Press `⌥ Esc` to stop it. File changes can be taken back with `undo that`. The
 ## For developers
 
 ### Installing from source
+
+The source repository is private for now; this is for people who have access to it.
 
 You need Node.js 20+, Google Chrome and the Xcode Command Line Tools.
 
@@ -605,4 +616,4 @@ The brain can be swapped: Claude Code, Codex, the Claude API, OpenAI-compatible 
 
 ---
 
-Handry · Berat Olekli ([purplefox](https://github.com/purplefox21)) · [GitHub](https://github.com/purplefox21/handry) · [LinkedIn](https://www.linkedin.com/in/berat-olekli/)
+Handry · Berat Olekli ([purplefox](https://github.com/purplefox21)) · [handry.purpfox.studio](https://handry.purpfox.studio) · [LinkedIn](https://www.linkedin.com/in/berat-olekli/)

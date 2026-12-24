@@ -11,6 +11,7 @@
 // core/talk.js's (talk.instant). Setting voice.instant (handry.config.json), JEVIS_INSTANT=off. No words are logged.
 import { config } from './config.js';
 import { showOnlyOn } from './show-only.js';
+import { liftStop } from '../guard/stop.js';
 
 /** Instant words on? voice.instant (default true); JEVIS_INSTANT=off / on for one run. */
 export function instantEnabled() {
@@ -217,6 +218,7 @@ export function createInstant({ frontApp = () => null, voiceMode = () => false, 
       const f = await frontNow({ fresh: true });
       const app = mod.effectiveFront ? mod.effectiveFront(f) : f;
       if (!app || mod.profileFor?.(app)?.id !== entry.profileId) return { ok: false, reason: 'front_changed' };
+      liftStop(); // the user's own word: an old stop is over
       return await mod.runProfileCommand(entry.profileId, entry.commandId, { backMs, onEvent, ...(callTool ? { callTool } : {}), ...(f && app !== f && app.app ? { app: app.app } : {}) });
     }
   };

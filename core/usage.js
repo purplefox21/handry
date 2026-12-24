@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HOME, homeDir } from './config.js';
 import { T, lang } from './i18n.js';
+import { PREP_CODES } from './prepare.js';
 
 const KEEP_DAYS = 60;
 const DAY = 24 * 60 * 60 * 1000;
@@ -110,9 +111,11 @@ export function countJev() {
 
 const TALK_KEEP_DAYS = 14;
 /** The keys a talk line may have (tests check that nothing else is ever written). */
-export const TALK_KEYS = ['t', 'kind', 'path', 'source', 'ms', 'heardMs', 'open', 'named', 'explicit', 'strict', 'duringJob', 'conf', 'words', 'img', 'imgWhy'];
+export const TALK_KEYS = ['t', 'kind', 'path', 'source', 'ms', 'heardMs', 'open', 'named', 'explicit', 'strict', 'duringJob', 'conf', 'words', 'img', 'imgWhy', 'waitMs', 'screenMs', 'picMs', 'prep'];
 // (S17) why the pilot's message carried the window's picture: a fixed code (core/sight.js › IMG_WHY), never words
 const IMG_WHY_CODES = new Set(['asked', 'app', 'title', 'empty', 'few', 'deictic', 'new', 'miss', 'thin', 'always']);
+// what became of the preparation while the user was still talking (core/prepare.js): a fixed code too
+const PREP = new Set(PREP_CODES);
 const tag = v => (v == null ? null : String(v).replace(/[^a-z_]/gi, '').slice(0, 24) || null);
 const flag = v => (v == null ? null : Boolean(v));
 const num = v => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
@@ -121,11 +124,13 @@ let talkQueue = Promise.resolve();
 const talkDays = new Set();
 
 /** One utterance's route: { t, kind, path, source, ms, heardMs, open, named, explicit, strict, duringJob, conf, words, img (0/1: the
- *  pilot's message carried the window's picture), imgWhy (why one was wanted: a code of IMG_WHY_CODES) }. Never throws. */
+ *  pilot's message carried the window's picture), imgWhy (why one was wanted: a code of IMG_WHY_CODES), waitMs (getting the
+ *  pilot's message ready: screenMs for the screen block, picMs more for the pointer and the picture), prep (a code of
+ *  PREP_CODES) }. Never throws. */
 export function recordTalkRoute(rec = {}) {
   try {
     const t = typeof rec.t === 'number' ? rec.t : Date.now();
-    const line = { t, kind: tag(rec.kind), path: tag(rec.path), source: tag(rec.source), ms: num(rec.ms), heardMs: num(rec.heardMs), open: flag(rec.open), named: flag(rec.named), explicit: flag(rec.explicit), strict: flag(rec.strict), duringJob: flag(rec.duringJob), conf: num(rec.conf), words: num(rec.words), img: rec.img == null ? null : rec.img ? 1 : 0, imgWhy: IMG_WHY_CODES.has(rec.imgWhy) ? rec.imgWhy : null };
+    const line = { t, kind: tag(rec.kind), path: tag(rec.path), source: tag(rec.source), ms: num(rec.ms), heardMs: num(rec.heardMs), open: flag(rec.open), named: flag(rec.named), explicit: flag(rec.explicit), strict: flag(rec.strict), duringJob: flag(rec.duringJob), conf: num(rec.conf), words: num(rec.words), img: rec.img == null ? null : rec.img ? 1 : 0, imgWhy: IMG_WHY_CODES.has(rec.imgWhy) ? rec.imgWhy : null, waitMs: num(rec.waitMs), screenMs: num(rec.screenMs), picMs: num(rec.picMs), prep: PREP.has(rec.prep) ? rec.prep : null };
     talkQueue = talkQueue.then(async () => {
       const dir = talkDir();
       await fs.promises.mkdir(dir, { recursive: true });

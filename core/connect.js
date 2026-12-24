@@ -4,7 +4,7 @@
 // /api/connections) or the CLI connects or disconnects.
 //   - Claude Code: user scope through its own CLI (`claude mcp add/remove --scope user`); status from ~/.claude.json.
 //   - Claude app: ~/Library/Application Support/Claude/claude_desktop_config.json › mcpServers.
-//   - Codex: ~/.codex/config.toml › [mcp_servers.<name>] (text edit: only Handry's own table changes).
+//   - ChatGPT and Codex (the ChatGPT desktop app, the Codex app and CLI read the same file): ~/.codex/config.toml › [mcp_servers.<name>] (text edit: only Handry's own table changes).
 //   - Antigravity (agy CLI and the Antigravity app, Google AI plans): ~/.gemini/config/mcp_config.json ›
 //     mcpServers (the same shape `agy mcp add` writes; an entry with "disabled": true counts as not connected).
 //   - Gemini CLI: ~/.gemini/settings.json › mcpServers (since June 2026 it serves API-key and enterprise
@@ -211,9 +211,9 @@ const CLIENTS = [
   },
   {
     id: 'codex',
-    label: () => 'Codex',
+    label: () => 'ChatGPT / Codex',
     file: c => path.join(c.home, '.codex', 'config.toml'),
-    detect(c) { return !!c.which('codex') || hasApp(c, 'Codex.app') || exists(path.dirname(this.file(c))); },
+    detect(c) { return !!c.which('codex') || hasApp(c, 'Codex.app') || hasApp(c, 'ChatGPT.app') || exists(path.dirname(this.file(c))); },
     status(c) { return tomlStatus(this.file(c), c); },
     async connect(c) { tomlConnect(this.file(c), c); },
     async disconnect(c) { tomlDisconnect(this.file(c), c); }

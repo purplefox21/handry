@@ -100,6 +100,17 @@ final class ModeFiles {
         write("arrow-mode.json", ["on": on, "since": on ? ISO8601DateFormatter().string(from: Date()) as Any : NSNull()])
     }
 
+    /// The two modes the server keeps (core/background.js, core/watcher.js): the file, else ~/.jevis/config.json, else the default.
+    private func mode(_ name: String, config key: String, _ allowed: [String]) -> String? {
+        let set = (json("config.json")?[key] as? [String: Any])?["mode"] as? String
+        return [json(name)?["mode"] as? String, set].compactMap { $0 }.first { allowed.contains($0) }
+    }
+    static let watcherModes = ["off", "saver", "fast"]
+    var background: Bool { mode("background.json", config: "background", ["off", "on"]) == "on" }
+    func writeBackground(_ on: Bool) { write("background.json", ["mode": on ? "on" : "off"]) }
+    var watcher: String { mode("watcher-mode.json", config: "watcher", Self.watcherModes) ?? "saver" }
+    func writeWatcher(_ mode: String) { if Self.watcherModes.contains(mode) { write("watcher-mode.json", ["mode": mode]) } }
+
     /// The pointer's mode, keeping its size (the app itself goes through HandryPointer.choose).
     func writePointer(_ mode: String) {
         var c = json("cursor.json") ?? [:]
@@ -150,6 +161,11 @@ final class ModeFiles {
         }
         let taken = files.takeRequest()
         out["request"] = ["taken": taken?.rawValue ?? NSNull(), "fileLeft": FileManager.default.fileExists(atPath: (dir as NSString).appendingPathComponent("preset-request.json"))]
+        let before = [files.background ? "on" : "off", files.watcher]
+        files.writeBackground(true)
+        files.writeWatcher("fast")
+        files.writeWatcher("nonsense")
+        out["modes"] = ["before": before, "after": [files.background ? "on" : "off", files.watcher]]
         if let data = try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys]), let line = String(data: data, encoding: .utf8) {
             print(line)
         }

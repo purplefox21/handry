@@ -16,6 +16,7 @@ import { T } from '../core/i18n.js';
 import * as human from './human.js';
 import * as overlay from './overlay.js';
 import * as captcha from './captcha.js';
+import { mayWorkBehind } from '../core/background.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const withTimeout = (promise, ms, fallback) => Promise.race([promise, sleep(ms).then(() => fallback)]);
@@ -59,6 +60,17 @@ export function profileChromePids() {
   } catch { return []; }
 }
 
+/**
+ * How Chrome is started. behind (background mode, core/background.js): through `open -g`, which doesn't bring it to the
+ * front, and with the flag that keeps a window working while others cover it (macOS tells Chrome it can't be seen, and
+ * Chrome would slow its pages down; Playwright's own launches pass the same flag).
+ */
+export function launchCommand(chromePath, flags, behind) {
+  const bundle = path.resolve(chromePath, '../../..');
+  if (!behind || !bundle.endsWith('.app')) return [chromePath, flags];
+  return ['/usr/bin/open', ['-g', '-n', '-a', bundle, '--args', ...flags, '--disable-backgrounding-occluded-windows']];
+}
+
 /** Starts Chrome with the Handry profile and a local-only debugging port, unless it already runs. */
 export async function ensureChrome() {
   const { cdpPort, chromePath, profileDir } = config().browser;
@@ -73,12 +85,14 @@ export async function ensureChrome() {
   }
   const dir = expandHome(profileDir);
   fs.mkdirSync(dir, { recursive: true });
-  const child = spawn(chromePath, [
+  const flags = [
     `--remote-debugging-port=${cdpPort}`,
     `--user-data-dir=${dir}`,
     '--no-first-run',
     '--no-default-browser-check'
-  ], { detached: true, stdio: 'ignore' });
+  ];
+  const [program, args] = launchCommand(chromePath, flags, mayWorkBehind());
+  const child = spawn(program, args, { detached: true, stdio: 'ignore' });
   child.unref();
   for (let i = 0; i < 75; i++) {
     await sleep(200);
@@ -139,7 +153,7 @@ export async function closePlainChrome() {
 /** Runs fn on a fresh tab that is closed afterwards; the tab the user works on stays as it is. */
 export async function withTempPage(url, fn, { timeout = 25000 } = {}) {
   await connect();
-  const page = await context().newPage();
+  const page = await newTabPage();
   try {
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout });
     return await fn(page);
@@ -153,9 +167,38 @@ export async function withTempPage(url, fn, { timeout = 25000 } = {}) {
 async function ensureWindow(port) {
   const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json().catch(() => []);
   if (!targets.some(t => t.type === 'page')) {
+    if (mayWorkBehind()) return windowBehind(port);
     await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' });
     await sleep(300);
   }
+}
+
+/** (background mode) An empty window that doesn't come to the front; /json/new can't ask for that. */
+async function windowBehind(port) {
+  const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+  const ws = new WebSocket(webSocketDebuggerUrl);
+  await withTimeout(new Promise((resolve, reject) => {
+    ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'Target.createTarget', params: { url: 'about:blank', newWindow: true, background: true } }));
+    ws.onmessage = resolve;
+    ws.onerror = () => reject(new JevisError('NO_CHROME', T('Chrome penceresi açılamadı.', 'The Chrome window could not be opened.')));
+  }), 5000).finally(() => ws.close());
+  await sleep(300);
+}
+
+/** A page comes to the front, except in background mode: its tab works where it is (Playwright's focus emulation keeps it awake). */
+const toFront = async page => { if (!mayWorkBehind()) await page.bringToFront(); };
+
+/** An empty new tab; in background mode one that is not switched to (a new tab in front would raise the window). */
+async function newTabPage() {
+  if (!mayWorkBehind()) return context().newPage();
+  const cdp = await browser.newBrowserCDPSession();
+  const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank', background: true });
+  await cdp.detach().catch(() => {});
+  for (let i = 0; i < 50; i++) {
+    for (const p of context().pages()) if (!p.isClosed() && p.url() === 'about:blank' && (await targetIdOf(p).catch(() => null)) === targetId) return p;
+    await sleep(100);
+  }
+  throw new JevisError('NO_WINDOW', T('Yeni sekme açılamadı.', 'The new tab could not be opened.'));
 }
 
 async function connect() {
@@ -198,7 +241,7 @@ async function remember(page) {
 export async function activePage() {
   await connect();
   const pages = openPages();
-  if (!pages.length) return remember(await context().newPage());
+  if (!pages.length) return remember(await newTabPage());
   const visible = [];
   for (const p of pages) {
     const isVisible = await withTimeout(p.evaluate(() => document.visibilityState === 'visible').catch(() => false), 700, false);
@@ -800,7 +843,7 @@ async function newWindowPage(url) {
   await connect();
   const cdp = await browser.newBrowserCDPSession();
   const waiting = context().waitForEvent('page', { timeout: 10000 }).catch(() => null);
-  const { targetId } = await cdp.send('Target.createTarget', { url, newWindow: true });
+  const { targetId } = await cdp.send('Target.createTarget', { url, newWindow: true, ...(mayWorkBehind() ? { background: true } : {}) });
   await cdp.detach().catch(() => {});
   let page = await waiting;
   if (!page || (await targetIdOf(page).catch(() => null)) !== targetId) {
@@ -814,13 +857,13 @@ async function newWindowPage(url) {
 export async function open(input, { newTab = false, newWindow = false } = {}) {
   if (newWindow) {
     const page = await newWindowPage(toUrl(input));
-    await page.bringToFront().catch(() => {});
+    await toFront(page).catch(() => {});
     return { url: page.url(), title: await page.title().catch(() => '') };
   }
   let page = await activePage();
-  if (newTab && page.url() !== 'about:blank') page = await context().newPage();
+  if (newTab && page.url() !== 'about:blank') page = await newTabPage();
   await page.goto(toUrl(input), { waitUntil: 'domcontentloaded', timeout: 45000 });
-  await page.bringToFront().catch(() => {});
+  await toFront(page).catch(() => {});
   await remember(page);
   return { url: page.url(), title: await page.title().catch(() => '') };
 }
@@ -859,7 +902,7 @@ export async function sessions(sites, { deep = true } = {}) {
     const sessionCookies = cookies.filter(c => /sess|auth|token|login|sid|jwt|remember|sso|account|user|myacinfo|dqsid/i.test(c.name) && (c.expires === -1 || c.expires > now)).length;
     const out = { site: raw, url, host, cookies: cookies.length, sessionCookies };
     if (!deep) return out;
-    const page = await ctx.newPage();
+    const page = await newTabPage();
     try {
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25000 });
       await page.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => {});
@@ -907,7 +950,7 @@ export async function click(target, { risk = true, purpose = 'click', scope } = 
   let active = page;
   if (newPage) {
     await newPage.waitForLoadState('domcontentloaded').catch(() => {});
-    await newPage.bringToFront().catch(() => {});
+    await toFront(newPage).catch(() => {});
     active = await remember(newPage);
   } else {
     await settle(page);
@@ -1384,7 +1427,7 @@ export async function tabText(ref, maxChars = 6000) {
 
 export async function switchTab(ref) {
   const page = await findTab(ref);
-  await page.bringToFront();
+  await toFront(page);
   await remember(page);
   return { title: await page.title().catch(() => ''), url: page.url() };
 }
@@ -1452,7 +1495,7 @@ function removeMarksInFrame() {
 
 export async function screenshot({ fullPage = false, format = 'png', marks = false } = {}) {
   const page = await activePage();
-  await page.bringToFront().catch(() => {});
+  await toFront(page).catch(() => {});
   const type = format === 'jpeg' ? 'jpeg' : 'png';
   let legend = null;
   if (marks) {

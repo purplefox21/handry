@@ -1,0 +1,105 @@
+/* Handry · © 2026 Berat Olekli (purplefox) · github.com/purplefox21/handry */
+/* The small drawings beside the settings (scenes.js). Still by default; they move while the mouse is on their row or
+   the keyboard is, and never when the Mac asks for less motion. */
+
+.scene { --h: #7a4bbd; --h-soft: rgba(122, 75, 189, 0.14); --skin: #e6b18c; flex: none; width: 104px; height: 65px; border-radius: 9px; background: var(--surface-3); overflow: hidden; }
+.scene svg { display: block; width: 100%; height: 100%; stroke: none; }
+@media (prefers-color-scheme: dark) { .scene { --h: #a67de6; --h-soft: rgba(166, 125, 230, 0.22); } }
+
+.scene .screen { fill: var(--solid); stroke: var(--border-strong); stroke-width: 1; }
+.scene .win { fill: var(--solid); stroke: var(--border-strong); stroke-width: 1; }
+.scene .dot, .scene .line { fill: var(--text-3); opacity: 0.55; }
+.scene .btn-s { fill: var(--text-3); }
+.scene .you { fill: #111; stroke: #fff; stroke-width: 1.2; stroke-linejoin: round; }
+.scene .handry { fill: var(--h); stroke: #fff; stroke-width: 1.2; stroke-linejoin: round; }
+.scene .big { transform: scale(1.45); }
+.scene .badge { fill: var(--h); }
+.scene .badge-mark { fill: none; stroke: #fff; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.scene .ring { fill: none; stroke: var(--h); stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: 100; }
+.scene .ink { fill: #111; stroke: rgba(255, 255, 255, 0.16); stroke-width: 0.6; }
+.scene .bar-s { fill: #fff; }
+.scene .bubble { fill: var(--solid); stroke: var(--border-strong); stroke-width: 1; }
+.scene .word { fill: var(--text); font: 600 11px var(--font); }
+.scene .sound { fill: var(--text-2); }
+.scene .sound-off { stroke: var(--text-2); stroke-width: 2.4; stroke-linecap: round; }
+.scene .note { fill: var(--solid); stroke: var(--h); stroke-width: 1.4; }
+.scene .scan { fill: var(--h); opacity: 0.75; }
+.scene .eye { fill: var(--solid); stroke: var(--h); stroke-width: 1.8; }
+.scene .iris, .scene .ball { fill: var(--h); }
+.scene .shot { fill: var(--solid); stroke: var(--h); stroke-width: 1.3; }
+.scene .click { fill: var(--h-soft); stroke: var(--h); stroke-width: 1.2; }
+.scene .hand-dot { fill: none; stroke: #fff; stroke-width: 1.9; stroke-linecap: round; }
+.scene .ground { stroke: var(--border-strong); stroke-width: 1.4; }
+.scene .skin { fill: var(--skin); }
+.scene .skin-line { stroke: var(--skin); stroke-width: 4; stroke-linecap: round; }
+.scene .cuff { fill: #6b3fb0; }
+.scene .fox { fill: #e8803a; stroke: #e8803a; stroke-width: 1; stroke-linejoin: round; }
+.scene .if-fox .skin-line { stroke: #8a4a1f; stroke-width: 3; }
+.scene .fox-white { fill: #fff; }
+.scene .key { fill: var(--solid); stroke: var(--border-strong); stroke-width: 1; }
+.scene .key-mark { fill: var(--text-2); }
+
+/* the chosen option (data-mode) */
+.scene .if-off, .scene .if-fox { display: none; }
+.scene[data-mode="off"] .if-on, .scene[data-mode="never"] .if-on, .scene[data-mode="off"] .if-any, .scene[data-mode="off"] .if-hand { display: none; }
+.scene[data-mode="off"] .if-off { display: inline; }
+.scene:not([data-mode="fast"]) .if-fast { display: none; }
+.scene[data-scene="watcher"][data-mode="off"] svg { opacity: 0.45; }
+.scene[data-mode="fox"] .if-hand { display: none; }
+.scene[data-mode="fox"] .if-fox { display: inline; }
+
+/* where they stand */
+.settings .switch-row > .scene, .settings .pick-row > .scene { flex: none; display: block; }
+.settings .switch-row, .settings .pick-row { gap: 14px; }
+.settings .switch-row > .scene + span, .settings .pick-row > .scene + span { flex: 1; display: flex; flex-direction: column; }
+.settings .sub-row { margin-left: 118px; }
+.mode-grid button > .scene { width: 100%; height: 74px; margin-bottom: 7px; }
+@media (max-width: 620px) {
+  .scene { width: 80px; height: 50px; align-self: flex-start; }
+  .settings .switch-row, .settings .pick-row { gap: 11px; }
+  .settings .sub-row { margin-left: 91px; }
+}
+
+/* the movement */
+.scene .grow { transform-box: fill-box; transform-origin: left center; }
+.scene .mid { transform-box: fill-box; transform-origin: center; }
+.scene .from-top { transform-box: fill-box; transform-origin: center top; }
+.scene .legs { transform-box: fill-box; transform-origin: center top; }
+@media (prefers-reduced-motion: no-preference) {
+  :is(label, button):is(:hover, :focus-visible, :has(:focus-visible)) > .scene .m { animation: var(--a) var(--d, 3.6s) ease-in-out infinite; }
+}
+@keyframes sc-wave { 50% { transform: scaleY(0.35); } }
+@keyframes sc-press { 0%, 34%, 52%, 100% { fill: var(--text-3); } 40%, 46% { fill: var(--h); } }
+@keyframes sc-press-late { 0%, 66%, 100% { fill: var(--text-3); } 72%, 92% { fill: var(--h); } }
+@keyframes sc-type1 { 0% { transform: scaleX(0); } 24%, 100% { transform: scaleX(1); } }
+@keyframes sc-type2 { 0%, 24% { transform: scaleX(0); } 48%, 100% { transform: scaleX(1); } }
+@keyframes sc-type3 { 0%, 48% { transform: scaleX(0); } 72%, 100% { transform: scaleX(1); } }
+@keyframes sc-yield-h { 0% { transform: translate(24px, 18px); } 36% { transform: none; opacity: 1; } 46%, 92% { transform: none; opacity: 0.4; } 100% { transform: translate(24px, 18px); opacity: 0.4; } }
+@keyframes sc-yield-y { 0%, 22% { transform: translate(-16px, 14px); } 36% { transform: none; } 44% { transform: translate(5px, -3px); } 54% { transform: translate(-3px, 2px); } 62%, 88% { transform: none; } 100% { transform: translate(-16px, 14px); } }
+@keyframes sc-yield-p { 0%, 38% { opacity: 0; transform: scale(0.4); } 48%, 92% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+@keyframes sc-bg-h { 0% { transform: translate(-4px, 12px); } 32%, 54% { transform: none; } 78%, 100% { transform: translate(-4px, 12px); } }
+@keyframes sc-bg-y { 0%, 100% { transform: none; } 50% { transform: translate(6px, -6px); } }
+@keyframes sc-draw { 0% { stroke-dashoffset: 100; } 30%, 100% { stroke-dashoffset: 0; } }
+@keyframes sc-pop { 0%, 24% { opacity: 0; transform: scale(0.4); } 34%, 100% { opacity: 1; transform: none; } }
+@keyframes sc-show-y { 0%, 42% { transform: translate(24px, 14px); } 66%, 100% { transform: none; } }
+@keyframes sc-say1 { 0% { opacity: 0; transform: translateY(5px); } 14%, 92% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+@keyframes sc-say2 { 0%, 40% { opacity: 0; transform: translateY(5px); } 54%, 92% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+@keyframes sc-wake { 0%, 26% { opacity: 0.2; transform: translateY(6px); } 40%, 92% { opacity: 1; transform: none; } 100% { opacity: 0.2; } }
+@keyframes sc-drop { 0%, 12% { transform: scaleY(0.2); opacity: 0; } 30%, 84% { transform: none; opacity: 1; } 100% { transform: scaleY(0.2); opacity: 0; } }
+@keyframes sc-scan { 0% { transform: translateY(-14px); } 50% { transform: translateY(24px); } 100% { transform: translateY(-14px); } }
+@keyframes sc-look { 0%, 100% { transform: translate(-3px, -2px); } 50% { transform: translate(-3px, 2.5px); } }
+@keyframes sc-ball { 0% { transform: translate(-18px, 22px); } 35% { transform: none; } 70%, 100% { transform: translate(18px, 22px); } }
+@keyframes sc-snap1 { 0%, 6% { opacity: 0.15; } 12%, 100% { opacity: 1; } }
+@keyframes sc-snap2 { 0%, 32% { opacity: 0.15; } 38%, 100% { opacity: 1; } }
+@keyframes sc-snap3 { 0%, 62% { opacity: 0.15; } 68%, 100% { opacity: 1; } }
+@keyframes sc-hand-in { 0% { transform: translate(26px, 14px); } 32%, 60% { transform: none; } 100% { transform: translate(26px, 14px); } }
+@keyframes sc-click { 0%, 36% { opacity: 0; transform: scale(0.3); } 48% { opacity: 1; transform: none; } 62%, 100% { opacity: 0; transform: scale(1.3); } }
+@keyframes sc-wide { 0%, 14% { transform: scaleX(0.36); } 32%, 82% { transform: none; } 100% { transform: scaleX(0.36); } }
+@keyframes sc-show { 0%, 24% { opacity: 0; } 34%, 78% { opacity: 1; } 88%, 100% { opacity: 0; } }
+@keyframes sc-walk { 0% { transform: translateX(-26px); } 90% { transform: translateX(34px); } 100% { transform: translateX(34px); } }
+@keyframes sc-leg1 { 0%, 100% { transform: rotate(16deg); } 50% { transform: rotate(-16deg); } }
+@keyframes sc-leg2 { 0%, 100% { transform: rotate(-16deg); } 50% { transform: rotate(16deg); } }
+@keyframes sc-key1 { 0%, 24%, 100% { fill: var(--solid); } 6%, 16% { fill: var(--h); } }
+@keyframes sc-key2 { 0%, 24%, 48%, 100% { fill: var(--solid); } 30%, 40% { fill: var(--h); } }
+@keyframes sc-key3 { 0%, 48%, 72%, 100% { fill: var(--solid); } 54%, 64% { fill: var(--h); } }
+@keyframes sc-key4 { 0%, 72%, 98%, 100% { fill: var(--solid); } 78%, 90% { fill: var(--h); } }

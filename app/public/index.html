@@ -8,6 +8,7 @@
   <title>{{APP}}</title>
   <link rel="icon" href="icon.png">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="scenes.css">
 </head>
 <body>
   <div class="app">
@@ -67,7 +68,7 @@
             <span class="wave"><i></i><i></i><i></i><i></i><i></i></span>
           </div>
           <h1 data-en="Hi, what should I do?">Merhaba, ne yapayım?</h1>
-          <p data-en="Type, or hold the mic and say it. Jev does simple things at once; for the rest Claude makes a plan and {{APP}} clicks and types for you.">Yaz ya da mikrofona basılı tutup söyle. Basit işleri Jev anında yapar; gerisini Claude planlar, {{APP}} senin yerine tıklar ve yazar.</p>
+          <p data-en="Type, or hold the mic and say it. Simple things happen at once; for the rest your AI makes a plan and {{APP}} clicks and types for you.">Yaz ya da mikrofona basılı tutup söyle. Basit işler anında olur; gerisini yapay zekân planlar, {{APP}} senin yerine tıklar ve yazar.</p>
           <div class="setup" id="setup" hidden></div>
           <div class="suggestions">
             <button class="suggestion" data-cmd="Hacker News'i aç ve ilk 5 başlığı Türkçe özetle" data-en-cmd="Open Hacker News and sum up the top 5 headlines">
@@ -83,7 +84,7 @@
             <button class="suggestion" data-cmd="Sesi yüzde 30 yap" data-en-cmd="Set the volume to 30 percent">
               <span class="sg-icon sg-mac" aria-hidden="true"><svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"/></svg></span>
               <span class="sg-title" data-en="Adjust your Mac">Mac'i ayarla</span>
-              <span class="sg-text" data-en="Volume to 30% · instant, no Claude">Sesi %30 yap · anında, Claude'suz</span>
+              <span class="sg-text" data-en="Volume to 30% · instant, no AI">Sesi %30 yap · anında, yapay zekâsız</span>
             </button>
             <button class="suggestion" data-open="recipes">
               <span class="sg-icon sg-recipe" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg></span>
@@ -121,42 +122,52 @@
 
   <div class="scrim" id="scrim" hidden></div>
 
-  <aside class="drawer" id="settingsDrawer" hidden aria-label="Ayarlar" data-en-aria-label="Settings">
+  <aside class="drawer settings" id="settingsDrawer" hidden aria-label="Ayarlar" data-en-aria-label="Settings">
     <div class="drawer-head">
       <h2 data-en="Settings">Ayarlar</h2>
       <button class="icon-btn" data-close aria-label="Kapat" data-en-aria-label="Close"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
     </div>
-    <div class="drawer-body">
-      <section class="setting">
-        <h3>Model</h3>
-        <p class="setting-help" data-en="<strong>Fast (Sonnet 5.5, the default)</strong> for everyday tasks; uses less of your subscription. <strong>Strong (Opus 5.5)</strong> for long, tricky tasks. The switch at the top changes it too."><strong>Hızlı (Sonnet 5.5, varsayılan)</strong> günlük işler için, aboneliğinden daha az yer. <strong>Güçlü (Opus 5.5)</strong> uzun ve karışık işler için. Üstteki düğmeden de değişir.</p>
-      </section>
-      <section class="setting">
-        <h3 data-en="Thinking">Düşünme seviyesi</h3>
-        <div class="segmented" id="effortSwitch" role="radiogroup" aria-label="Düşünme seviyesi" data-en-aria-label="Thinking">
-          <button role="radio" data-effort="medium">Normal</button>
-          <button role="radio" data-effort="high" data-en="High">Yüksek</button>
-          <button role="radio" data-effort="xhigh" data-en="Very high">Çok yüksek</button>
+    <div class="settings-split">
+      <nav class="settings-nav" id="settingsNav" role="tablist" aria-label="Ayarlar" data-en-aria-label="Settings">
+        <button type="button" role="tab" id="tab-general" aria-controls="pane-general" data-pane="general" data-en="General">Genel</button>
+        <button type="button" role="tab" id="tab-sound" aria-controls="pane-sound" data-pane="sound" data-en="Sound">Ses</button>
+        <button type="button" role="tab" id="tab-screen" aria-controls="pane-screen" data-pane="screen" data-en="Screen">Ekran</button>
+        <button type="button" role="tab" id="tab-ai" aria-controls="pane-ai" data-pane="ai" data-en="AI">Yapay zekâ</button>
+        <button type="button" role="tab" id="tab-access" aria-controls="pane-access" data-pane="access" data-en="Permissions and connections">İzinler ve bağlantılar</button>
+        <button type="button" role="tab" id="tab-advanced" aria-controls="pane-advanced" data-pane="advanced" data-en="Advanced">Gelişmiş</button>
+      </nav>
+      <div class="drawer-body" id="settingsBody">
+        <p class="setting-help app-only-note" id="appOnlyNote" hidden data-en="This page is open in a browser. Listening, watching and look are set in the {{APP}} app.">Bu sayfa tarayıcıda açık. Dinleme, izleme ve görünüm {{APP}} uygulamasından ayarlanır.</p>
+    <div class="pane" role="tabpanel" id="pane-general" aria-labelledby="tab-general" hidden>
+      <section class="setting" id="modeSection" data-app>
+        <h3 data-en="Mode">Mod</h3>
+        <div class="mode-grid" id="modeGrid" role="radiogroup" aria-label="Mod" data-en-aria-label="Mode">
+          <button type="button" role="radio" aria-checked="false" data-preset="everyday"><span data-scene="wake"></span><strong data-en="Everyday">Günlük</strong><small data-en="Listens when you call it, answers aloud.">Çağırınca dinler, sesli cevap verir.</small></button>
+          <button type="button" role="radio" aria-checked="false" data-preset="hands-free"><span data-scene="handsFree"></span><strong data-en="Hands-free">Eller Serbest</strong><small data-en="Always listens, watches the screen, answers aloud.">Sürekli dinler, ekranı izler, sesli cevap verir.</small></button>
+          <button type="button" role="radio" aria-checked="false" data-preset="quiet-work"><span data-scene="quietWork"></span><strong data-en="Quiet Work">Sessiz Çalışma</strong><small data-en="The same, but writes its answers on the screen.">Aynısı, ama cevabı ekrana yazar.</small></button>
+          <button type="button" role="radio" aria-checked="false" data-preset="game"><span data-scene="game"></span><strong data-en="Game">Oyun</strong><small data-en="Always listens, directions press the arrow keys, answers are written.">Sürekli dinler, yönler ok tuşuna basar, cevap yazılı.</small></button>
         </div>
-        <p class="setting-help" data-en="How much Claude thinks at each step. High is recommended; it costs nothing extra on simple tasks.">Claude her adımda ne kadar düşünsün. Yüksek önerilir; basit işlerde fazladan maliyeti yok.</p>
+        <p class="setting-help" id="modeNote" data-en="Pick one and you are done. The single switches are in the tabs; when you change one, this shows Custom.">Birini seçmen yeter. Tek tek anahtarlar sekmelerde; birini değiştirirsen burada "Özel" yazar.</p>
       </section>
-      <section class="setting">
+      <section class="setting" data-app>
+        <h3 data-en="You stay in control">Kontrol sende</h3>
         <label class="switch-row">
-          <span><strong data-en="Fast path">Hızlı yol</strong><small data-en="Does simple commands like volume, music or opening an app right away, without asking Claude.">Ses, müzik, uygulama açma gibi basit komutları Claude'a sormadan hemen yapar.</small></span>
-          <input type="checkbox" id="fastToggle" checked><span class="switch" aria-hidden="true"></span>
+          <span data-scene="yield"></span>
+          <span><strong><span data-en="Stop when I touch it">Ben dokununca dur</span></strong><small data-en="If you touch the mouse or keyboard while {{APP}} is using them, it lets go at once.">{{APP}} fareyi ya da klavyeyi kullanırken dokunursan hemen bırakır.</small></span>
+          <input type="checkbox" data-app-switch="yield"><span class="switch" aria-hidden="true"></span>
         </label>
-        <label class="switch-row" id="speakRow" hidden>
-          <span><strong data-en="Spoken answers">Sesli cevap</strong><small data-en="Reads a short summary of the answer aloud.">Cevabın kısa özetini Türkçe okur.</small></span>
-          <input type="checkbox" id="speakToggle"><span class="switch" aria-hidden="true"></span>
+        <label class="switch-row" id="backgroundRow" hidden>
+          <span data-scene="background"></span>
+          <span><strong><span data-en="Work in the background while I work">Ben çalışırken arkada çalış</span><em class="cost" data-en="free">ücretsiz</em></strong><small data-en="{{APP}} does its job in an app behind yours, without taking your keyboard or window. It never moves your mouse: it works with a second, purple one, and asks first if a step needs yours.">{{APP}} işini senin pencerenin arkasındaki uygulamada yapar, klavyeni ve pencereni almaz. Farene hiç dokunmaz: ikinci, mor bir fareyle çalışır; seninki gerekirse önce sorar.</small></span>
+          <input type="checkbox" id="backgroundMode"><span class="switch" aria-hidden="true"></span>
         </label>
+        <label class="switch-row">
+          <span data-scene="showOnly"></span>
+          <span><strong><span data-en="Show Only">Sadece Göster</span></strong><small data-en="Presses nothing; shows you on the screen how to do it, step by step.">Hiçbir şeye basmaz; nasıl yapılacağını ekranda adım adım gösterir.</small></span>
+          <input type="checkbox" data-app-switch="showOnly"><span class="switch" aria-hidden="true"></span>
+        </label>
+        <p class="setting-help" data-en="{{APP}} asks before risky things. Turning that off (Don't Ask) is only possible in the menu bar: {{APP}} › Mode.">{{APP}} riskli işlerden önce sana sorar. Bunu kapatmak (Sormadan Yap) sadece menü çubuğundan olur: {{APP}} › Mod.</p>
       </section>
-      <details class="setting advanced">
-        <summary data-en="Advanced">Gelişmiş</summary>
-        <label class="field"><span data-en="Brain">Beyin</span>
-          <select id="brainSelect"></select>
-        </label>
-        <p class="setting-help" data-en="Claude Code runs on your subscription. Others can be picked here once they are set up.">Claude Code senin aboneliğinle çalışır. Diğerleri kurulunca burada seçilebilir.</p>
-      </details>
       <section class="setting">
         <h3 data-en="Language / Dil">Dil / Language</h3>
         <div class="segmented" id="langSwitch" role="radiogroup" aria-label="Dil / Language">
@@ -167,12 +178,66 @@
         <p class="setting-help" data-en="{{APP}} writes and talks in this language. &quot;Same as the Mac&quot;: Turkish if your Mac is in Turkish, English otherwise. {{APP}} restarts when you change it.">{{APP}} bu dilde yazar ve konuşur. "Mac'in dili": Mac Türkçeyse Türkçe, değilse İngilizce. Değiştirince {{APP}} yeniden başlar.</p>
         <p class="setting-help lang-note" id="langNote" role="status" hidden></p>
       </section>
+      <section class="setting" data-app>
+        <h3 data-en="Startup">Açılış</h3>
+        <label class="switch-row">
+          <span><strong><span data-en="Start at login">Mac açılınca başlat</span></strong><small data-en="{{APP}} is ready when you turn the computer on.">Bilgisayarı açınca {{APP}} hazır olur.</small></span>
+          <input type="checkbox" data-app-switch="login"><span class="switch" aria-hidden="true"></span>
+        </label>
+      </section>
+      <section class="setting" id="updateSection">
+        <h3 data-en="Updates">Güncelleme</h3>
+        <label class="switch-row">
+          <span><strong data-en="Look for a new version once a day">Günde bir kez yeni sürüm var mı diye bak</strong><small data-en="Only shows a quiet line when one is out. Nothing is downloaded or installed by itself.">Yenisi varsa sessiz bir satır gösterir. Kendiliğinden hiçbir şey indirilmez ya da kurulmaz.</small></span>
+          <input type="checkbox" id="updateToggle" checked><span class="switch" aria-hidden="true"></span>
+        </label>
+        <div class="voice-row">
+          <button class="btn btn-ghost" id="updateCheckBtn" type="button" data-en="Check now">Şimdi denetle</button>
+        </div>
+        <p class="setting-help" id="updateNote" role="status" hidden></p>
+        <p class="setting-help" data-en="What is sent: two plain requests to handry.purpfox.studio (the file with the newest version number and its signature), with no version, no ID and no cookie. The answer is checked against a key built into {{APP}}.">Giden: handry.purpfox.studio'ya iki düz istek (en yeni sürüm numarasının olduğu dosya ve imzası); sürüm, kimlik ya da çerez yok. Cevap, {{APP_DAT}} gömülü bir anahtarla doğrulanır.</p>
+      </section>
+      <p class="credit">{{APP}} {{VERSION}} · {{COPYRIGHT}} · <a href="{{AUTHOR_URL}}" target="_blank" rel="noopener">github.com/purplefox21</a>
+        <span class="support"><span data-en="Like it?">Beğendiysen:</span> <span class="repo"><a href="{{REPO_URL}}" target="_blank" rel="noopener" data-en="⭐ it on GitHub">GitHub'da ⭐ ver</a> · </span><span class="linkedin"><a href="{{LINKEDIN_URL}}" target="_blank" rel="noopener" data-en="follow me on LinkedIn">LinkedIn'de takip et</a></span></span></p>
+    </div>
+    <div class="pane" role="tabpanel" id="pane-sound" aria-labelledby="tab-sound" hidden>
+      <section class="setting" data-app>
+        <h3 data-en="Listening">Dinleme</h3>
+        <label class="switch-row">
+          <span data-scene="voice"></span>
+          <span><strong><span data-en="Always listen">Sürekli dinle</span><em class="cost plan" data-en="uses your plan">aboneliğinden yer</em></strong><small data-en="No need to call it. Sound becomes text on your Mac; the text of a sentence goes to the small model to tell whether it was meant for it.">Çağırmana gerek kalmaz. Ses Mac'inde yazıya çevrilir; cümlenin yazısı, sana mı söylendi diye küçük modele sorulur.</small></span>
+          <input type="checkbox" data-app-switch="voice"><span class="switch" aria-hidden="true"></span>
+        </label>
+        <label class="switch-row">
+          <span data-scene="wake"></span>
+          <span><strong><span data-en="Wake on “Hey {{APP}}”">“Hey {{APP}}” ile uyan</span><em class="cost" data-en="free">ücretsiz</em></strong><small data-en="Listens when you say its name, without listening to everything.">Sürekli dinlemeden, adını söyleyince dinler.</small></span>
+          <input type="checkbox" data-app-switch="wake"><span class="switch" aria-hidden="true"></span>
+        </label>
+        <label class="switch-row">
+          <span data-scene="voiceBar"></span>
+          <span><strong><span data-en="Show the bar while listening">Dinlerken çubuğu göster</span></strong><small data-en="When off, only the island at the notch shows it.">Kapalıyken sadece çentikteki ada gösterir.</small></span>
+          <input type="checkbox" data-app-switch="voiceBar"><span class="switch" aria-hidden="true"></span>
+        </label>
+      </section>
+      <section class="setting">
+        <h3 data-en="Answers">Cevap</h3>
+        <label class="switch-row" data-app>
+          <span data-scene="silent"></span>
+          <span><strong><span data-en="Silent Mode">Sessiz Mod</span></strong><small data-en="Doesn't speak; writes its answers on the screen.">Konuşmaz, cevabı ekrana yazar.</small></span>
+          <input type="checkbox" data-app-switch="silent"><span class="switch" aria-hidden="true"></span>
+        </label>
+        <label class="switch-row" id="speakRow" hidden>
+          <span><strong data-en="Spoken answers">Sesli cevap</strong><small data-en="Reads a short summary of the answer aloud.">Cevabın kısa özetini Türkçe okur.</small></span>
+          <input type="checkbox" id="speakToggle"><span class="switch" aria-hidden="true"></span>
+        </label>
+      </section>
       <section class="setting" id="voiceSection">
         <h3 data-en="Voice / Ses">Ses / Voice</h3>
         <div class="segmented" id="voiceEngineSwitch" role="radiogroup" aria-label="Ses / Voice">
           <button role="radio" data-engine="mac" data-en="Mac's voice">Mac'in sesi</button>
           <button role="radio" data-engine="gemini">Gemini</button>
         </div>
+        <div id="geminiBox" hidden>
         <div class="voice-key">
           <label class="field"><span data-en="Google AI (Gemini) API key">Google AI (Gemini) API anahtarı</span>
             <input type="password" id="voiceKeyInput" autocomplete="off" spellcheck="false" placeholder="AIza…">
@@ -185,9 +250,109 @@
         </div>
         <label class="field"><span data-en="Gemini voice">Gemini sesi</span><select id="voiceVoiceSelect"></select></label>
         <label class="field"><span data-en="Model">Model</span><select id="voiceModelSelect"></select></label>
+        </div>
         <div class="voice-row"><button class="btn btn-ghost" id="voiceTryBtn" type="button" data-en="Try it">Dene</button></div>
         <p class="setting-help" id="voiceNote" role="status" hidden></p>
-        <p class="setting-help" data-en="With Gemini, the text {{APP}} says is sent to Google to be turned into sound. The key stays in your Mac's Keychain. If Google is slow or the free quota runs out, the Mac's voice speaks for a minute.">Gemini seçiliyken {{APP_GEN}} söylediği yazı sese çevrilmek için Google'a gider. Anahtar Mac'inin Anahtar Zinciri'nde kalır. Google geç kalırsa ya da ücretsiz kota dolarsa bir dakika Mac'in sesi konuşur.</p>
+        <p class="setting-help" id="geminiPrivacy" hidden data-en="With Gemini, the text {{APP}} says is sent to Google to be turned into sound. The key stays in your Mac's Keychain. If Google is slow or the free quota runs out, the Mac's voice speaks for a minute.">Gemini seçiliyken {{APP_GEN}} söylediği yazı sese çevrilmek için Google'a gider. Anahtar Mac'inin Anahtar Zinciri'nde kalır. Google geç kalırsa ya da ücretsiz kota dolarsa bir dakika Mac'in sesi konuşur.</p>
+      </section>
+    </div>
+    <div class="pane" role="tabpanel" id="pane-screen" aria-labelledby="tab-screen" hidden>
+      <section class="setting">
+        <h3 data-en="Watching">İzleme</h3>
+        <label class="switch-row" data-app>
+          <span data-scene="watch"></span>
+          <span><strong><span data-en="Watch the screen">Ekranı izle</span><em class="cost" data-en="free">ücretsiz</em></strong><small data-en="Always knows what is in the front window, so it answers at once. What it reads stays on your Mac; when you say something, a summary of that moment goes to your AI.">Öndeki pencerede ne olduğunu hep bilir, sorunca hemen cevap verir. Okuduğu Mac'inde kalır; sen bir şey söyleyince o anki özeti yapay zekâna gider.</small></span>
+          <input type="checkbox" data-app-switch="watch"><span class="switch" aria-hidden="true"></span>
+        </label>
+        <label class="pick-row sub-row" data-app id="watchRateRow">
+          <span><strong><span data-en="How often">Ne sıklıkta</span></strong></span>
+          <select data-app-select="watchRate"><option value="0" data-en="Auto (by task)">Oto (işe göre)</option></select>
+        </label>
+        <label class="pick-row" id="watcherRow" hidden>
+          <span data-scene="watcher"></span>
+          <span><strong><span data-en="“Watch this” jobs">“Şunu izle” işleri</span><em class="cost plan" data-en="uses your plan">aboneliğinden yer</em></strong><small id="watcherNote"></small></span>
+          <select id="watcherMode"><option value="off" data-en="Off">Kapalı</option><option value="saver" data-en="Saver">Tasarruflu</option><option value="fast" data-en="Fast">Hızlı</option></select>
+        </label>
+      </section>
+      <section class="setting" data-app>
+        <h3 data-en="Look">Görünüm</h3>
+        <label class="pick-row">
+          <span data-scene="pointer"></span>
+          <span><strong><span data-en="{{APP}} pointer">{{APP}} imleci</span></strong></span>
+          <select data-app-select="pointer"><option value="off" data-en="Off">Kapalı</option><option value="mouse" data-en="While {{APP}} uses the mouse">{{APP}} fareyi kullanırken</option><option value="always" data-en="Always">Hep</option></select>
+        </label>
+        <label class="pick-row sub-row" id="pointerSizeRow">
+          <span><strong><span data-en="Pointer size">İmlecin boyu</span></strong></span>
+          <select data-app-select="pointerSize"><option value="2" data-en="Medium">Orta</option><option value="2.5" data-en="Large">Büyük</option><option value="3.5" data-en="Very large">Çok büyük</option></select>
+        </label>
+        <label class="pick-row">
+          <span data-scene="island"></span>
+          <span><strong><span data-en="Island at the notch">Çentikteki ada</span></strong></span>
+          <select data-app-select="island"><option value="always" data-en="Always">Hep</option><option value="working" data-en="Only while working">Sadece çalışırken</option><option value="never" data-en="Never">Hiç</option></select>
+        </label>
+        <label class="pick-row">
+          <span data-scene="pet"></span>
+          <span><strong><span data-en="Walks on the screen">Ekranda gezen</span></strong></span>
+          <select data-app-select="pet"><option value="off" data-en="None">Yok</option><option value="hand" data-en="The hand">El</option><option value="fox" data-en="The fox">Tilki</option></select>
+        </label>
+        <label class="pick-row sub-row" id="petSizeRow">
+          <span><strong><span data-en="Its size">Onun boyu</span></strong></span>
+          <select data-app-select="petSize"><option value="0.5" data-en="Small">Küçük</option><option value="1" data-en="Medium">Orta</option><option value="1.5" data-en="Large">Büyük</option></select>
+        </label>
+      </section>
+    </div>
+    <div class="pane" role="tabpanel" id="pane-ai" aria-labelledby="tab-ai" hidden>
+      <section class="setting" id="aiSection">
+        <h3 data-en="Your AI and setup">Yapay zekân ve kurulum</h3>
+        <p class="setting-help" id="aiState" role="status"></p>
+        <div class="voice-row"><a class="btn btn-ghost" href="/setup.html?step=ai" data-en="Open setup">Kurulumu aç</a></div>
+        <label class="field"><span data-en="Bigger tasks are done by">Büyük işleri yapan</span>
+          <select id="brainSelect"></select>
+        </label>
+      </section>
+      <section class="setting">
+        <h3>Model</h3>
+        <p class="setting-help" data-en="<strong>Fast (Sonnet 5.5, the default)</strong> for everyday tasks; uses less of your subscription. <strong>Strong (Opus 5.5)</strong> for long, tricky tasks. The switch at the top changes it too."><strong>Hızlı (Sonnet 5.5, varsayılan)</strong> günlük işler için, aboneliğinden daha az yer. <strong>Güçlü (Opus 5.5)</strong> uzun ve karışık işler için. Üstteki düğmeden de değişir.</p>
+      </section>
+      <section class="setting">
+        <h3 data-en="Usage">Kullanım</h3>
+        <ul class="usage-list" id="usageList"></ul>
+        <p class="setting-help" data-en="Tokens measure the text a model reads and writes; they count against your Claude subscription's limit.">Token, modelin okuduğu ve yazdığı metnin ölçüsüdür; Claude aboneliğinin limitinden düşer.</p>
+      </section>
+    </div>
+    <div class="pane" role="tabpanel" id="pane-access" aria-labelledby="tab-access" hidden>
+      <section class="setting" data-app>
+        <h3 data-en="macOS permissions">macOS izinleri</h3>
+        <p class="setting-help" data-en="What macOS lets {{APP}} do: click, see the screen, hear you.">macOS'un {{APP_DAT}} izin verdikleri: tıklamak, ekranı görmek, seni duymak.</p>
+        <div class="voice-row"><button class="btn btn-ghost" type="button" data-app-do="permissions" data-en="Show permissions">İzinleri göster</button></div>
+      </section>
+      <section class="setting">
+        <h3 data-en="Use {{APP}} from Claude and ChatGPT (MCP)">Bağlantılar: Claude ve ChatGPT, {{APP_ACC}} kullansın (MCP)</h3>
+        <ul class="connect-list" id="connectList"></ul>
+        <p class="setting-help" data-en="When you connect it, the AI in that app uses {{APP}}'s hands; confirmation cards, ⌥Esc and Activity work the same. Give that app macOS Accessibility (and Screen Recording, for screenshots) permission yourself; restart the app after connecting.">Bağlayınca o uygulamadaki yapay zekâ {{APP_GEN}} ellerini kullanır; onay kartları, ⌥Esc ve Yapılanlar aynen çalışır. macOS Erişilebilirlik (ve ekran görüntüsü için Ekran Kaydı) iznini o uygulamaya ayrıca vermen gerekir; bağladıktan sonra o uygulamayı yeniden başlat.</p>
+        <button class="btn btn-ghost" id="copySnippetBtn" type="button" data-en="Copy the setting for another app">Başka bir uygulama için ayarı kopyala</button>
+        <p class="setting-help" id="copySnippetNote" role="status" hidden></p>
+      </section>
+      <section class="setting">
+        <h3 data-en="Status">Durum</h3>
+        <ul class="status-list" id="statusList"></ul>
+      </section>
+    </div>
+    <div class="pane" role="tabpanel" id="pane-advanced" aria-labelledby="tab-advanced" hidden>
+      <section class="setting">
+        <label class="switch-row">
+          <span><strong data-en="Fast path">Hızlı yol</strong><small data-en="Does simple commands like volume, music or opening an app right away, without asking Claude.">Ses, müzik, uygulama açma gibi basit komutları Claude'a sormadan hemen yapar.</small></span>
+          <input type="checkbox" id="fastToggle" checked><span class="switch" aria-hidden="true"></span>
+        </label>
+      </section>
+      <section class="setting">
+        <h3 data-en="Thinking">Düşünme seviyesi</h3>
+        <div class="segmented" id="effortSwitch" role="radiogroup" aria-label="Düşünme seviyesi" data-en-aria-label="Thinking">
+          <button role="radio" data-effort="medium">Normal</button>
+          <button role="radio" data-effort="high" data-en="High">Yüksek</button>
+          <button role="radio" data-effort="xhigh" data-en="Very high">Çok yüksek</button>
+        </div>
+        <p class="setting-help" data-en="How much Claude thinks at each step. High is recommended; it costs nothing extra on simple tasks.">Claude her adımda ne kadar düşünsün. Yüksek önerilir; basit işlerde fazladan maliyeti yok.</p>
       </section>
       <section class="setting" id="jevSection">
         <h3>Jev</h3>
@@ -207,36 +372,13 @@
         <p class="setting-help" id="jevNote" role="status" hidden></p>
         <p class="setting-help" data-en="With a Jev key, page details go to Jev for picking buttons. The key stays on your Mac in ~/.jevis/.env; a new key works at once, no restart.">Jev anahtarı varken düğme seçmek için sayfa ayrıntıları Jev'e gider. Anahtar Mac'inde ~/.jevis/.env dosyasında kalır; yeni anahtar hemen çalışır, yeniden başlatma gerekmez.</p>
       </section>
-      <section class="setting" id="updateSection">
-        <h3 data-en="Updates">Güncelleme</h3>
-        <label class="switch-row">
-          <span><strong data-en="Look for a new version once a day">Günde bir kez yeni sürüm var mı diye bak</strong><small data-en="Only shows a quiet line when one is out. Nothing is downloaded or installed by itself.">Yenisi varsa sessiz bir satır gösterir. Kendiliğinden hiçbir şey indirilmez ya da kurulmaz.</small></span>
-          <input type="checkbox" id="updateToggle" checked><span class="switch" aria-hidden="true"></span>
-        </label>
-        <div class="voice-row">
-          <button class="btn btn-ghost" id="updateCheckBtn" type="button" data-en="Check now">Şimdi denetle</button>
-        </div>
-        <p class="setting-help" id="updateNote" role="status" hidden></p>
-        <p class="setting-help" data-en="What is sent: two plain requests to handry.purpfox.studio (the file with the newest version number and its signature), with no version, no ID and no cookie. The answer is checked against a key built into {{APP}}.">Giden: handry.purpfox.studio'ya iki düz istek (en yeni sürüm numarasının olduğu dosya ve imzası); sürüm, kimlik ya da çerez yok. Cevap, {{APP_DAT}} gömülü bir anahtarla doğrulanır.</p>
+      <section class="setting" data-app>
+        <h3 data-en="Troubleshooting">Sorun giderme</h3>
+        <div class="voice-row"><button class="btn btn-ghost" type="button" data-app-do="restartServer" data-en="Restart the server">Sunucuyu yeniden başlat</button>
+          <button class="btn btn-ghost" type="button" data-app-do="openInBrowser" data-en="Open in the browser">Tarayıcıda aç</button></div>
       </section>
-      <section class="setting">
-        <h3 data-en="Status">Durum</h3>
-        <ul class="status-list" id="statusList"></ul>
-      </section>
-      <section class="setting">
-        <h3 data-en="Usage">Kullanım</h3>
-        <ul class="usage-list" id="usageList"></ul>
-        <p class="setting-help" data-en="Tokens measure the text a model reads and writes; they count against your Claude subscription's limit.">Token, modelin okuduğu ve yazdığı metnin ölçüsüdür; Claude aboneliğinin limitinden düşer.</p>
-      </section>
-      <section class="setting">
-        <h3 data-en="Connections">Bağlantılar</h3>
-        <ul class="connect-list" id="connectList"></ul>
-        <p class="setting-help" data-en="When you connect it, the AI in that app uses {{APP}}'s hands; confirmation cards, ⌥Esc and Activity work the same. Give that app macOS Accessibility (and Screen Recording, for screenshots) permission yourself; restart the app after connecting.">Bağlayınca o uygulamadaki yapay zekâ {{APP_GEN}} ellerini kullanır; onay kartları, ⌥Esc ve Yapılanlar aynen çalışır. macOS Erişilebilirlik (ve ekran görüntüsü için Ekran Kaydı) iznini o uygulamaya ayrıca vermen gerekir; bağladıktan sonra o uygulamayı yeniden başlat.</p>
-        <button class="btn btn-ghost" id="copySnippetBtn" type="button" data-en="Copy the setting for another app">Başka bir uygulama için ayarı kopyala</button>
-        <p class="setting-help" id="copySnippetNote" role="status" hidden></p>
-      </section>
-      <p class="credit">{{APP}} · {{COPYRIGHT}} · <a href="{{AUTHOR_URL}}" target="_blank" rel="noopener">github.com/purplefox21</a>
-        <span class="support"><span data-en="Like it?">Beğendiysen:</span> <a href="{{REPO_URL}}" target="_blank" rel="noopener" data-en="⭐ it on GitHub">GitHub'da ⭐ ver</a><span class="linkedin"> · <a href="{{LINKEDIN_URL}}" target="_blank" rel="noopener" data-en="follow me on LinkedIn">LinkedIn'de takip et</a></span></span></p>
+    </div>
+      </div>
     </div>
   </aside>
 
@@ -293,5 +435,7 @@
   <div class="toast" id="toast" role="status" hidden></div>
   <script src="common.js"></script>
   <script src="app.js"></script>
+  <script src="scenes.js"></script>
+  <script src="settings.js"></script>
 </body>
 </html>

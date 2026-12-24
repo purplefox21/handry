@@ -11,6 +11,8 @@
 // connection property and CGDisplayHideCursor, always balanced: it is shown again on
 // fade-out, at quit, on ⌥Esc, and at the latest 30 s after the last signal. Without the
 // property, nothing is hidden: ours is drawn under the system arrow, like a halo.
+// Background mode (core/background.js) writes the same file with second: true and windowId: Handry works in a window
+// behind the user's. The user's cursor is then left alone and SecondPointer (below) draws a pointer of its own there.
 // SkyLight's cursor-scale calls stay available (--test-cursor) but are no longer used.
 import AppKit
 
@@ -181,7 +183,7 @@ final class HandryPointer {
         signalStamp = modDate(signalFile)
         guard let data = FileManager.default.contents(atPath: signalFile),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let at = (json["at"] as? NSNumber)?.doubleValue else { return }
+              let at = (json["at"] as? NSNumber)?.doubleValue, json["second"] as? Bool != true else { return } // the second pointer's: not the user's mouse
         let u = (json["until"] as? NSNumber)?.doubleValue ?? at + 1500
         guard at / 1000 > ignoreUpTo else { return }
         signalAt = at / 1000
@@ -298,6 +300,70 @@ final class HandryPointer {
 
     // MARK: Test
 
+    /// The state machine of the second pointer with a made-up clock and window owner, and the first pointer with a
+    /// second: true signal (it must stay hidden and never touch the system cursor).
+    private static func testSecond(dir: String) -> [String: Any] {
+        let m = SecondMachine()
+        var owner = 42
+        m.ownerAt = { _ in owner }
+        var log: [String] = [], xs: [Double] = []
+        func run(_ from: Double, _ to: Double, on: Bool = true) {
+            var t = from
+            while t < to {
+                m.step(now: t, on: on)
+                if log.last != m.state.rawValue { log.append(m.state.rawValue) }
+                if m.state != .hidden, xs.last != Double(m.place.x) { xs.append(Double(m.place.x)) }
+                t += 1.0 / 60
+            }
+        }
+        run(0, 0.2)
+        m.signal = .init(at: 0.2, until: 6.2, place: CGPoint(x: 100, y: 100), window: 42, ring: false)
+        run(0.2, 0.4)
+        m.signal = .init(at: 0.4, until: 4.4, place: CGPoint(x: 100, y: 100), window: 42, ring: true)
+        run(0.4, 1.0)
+        let ringsFirst = m.rings
+        let startsThere = xs == [100]
+        // the next step, elsewhere in the window: it glides
+        m.signal = .init(at: 1.0, until: 5.0, place: CGPoint(x: 400, y: 100), window: 42, ring: true)
+        run(1.0, 1.5)
+        let glides = xs.count > 8 && xs.last == 400 && zip(xs, xs.dropFirst()).allSatisfy { $0 <= $1 }
+        let ringsSecond = m.rings
+        // the user's window comes over that point, then goes
+        owner = 7
+        run(1.5, 2.2)
+        let covered = m.state == .hidden
+        owner = 42
+        run(2.2, 4.9)
+        let back = m.state == .shown
+        run(4.9, 5.6)
+        let gone = m.state == .hidden
+        m.signal = .init(at: 6.0, until: 9.0, place: CGPoint(x: 1, y: 1), window: 42, ring: false)
+        run(6.0, 6.5, on: false)
+        let off = m.state == .hidden
+
+        let home = (dir as NSString).appendingPathComponent("second")
+        try? FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+        let ms = Int(now() * 1000)
+        let value: [String: Any] = ["at": ms, "until": ms + 2000, "kind": "click", "x": 100, "y": 100, "second": true, "windowId": 42]
+        if let data = try? JSONSerialization.data(withJSONObject: value) { try? data.write(to: URL(fileURLWithPath: (home as NSString).appendingPathComponent("mouse.json")), options: .atomic) }
+        let p = HandryPointer(home: home, windowless: true)
+        var hides = 0
+        p.machine.canHide = true
+        p.machine.hideSystem = { hides += 1 }
+        p.tick()
+        let firstStays = p.machine.state == .hidden && hides == 0
+        let q = SecondPointer(home: home, windowless: true)
+        q.machine.ownerAt = { _ in 42 }
+        q.tick()
+        let reads = q.machine.state == .shown && q.machine.place == CGPoint(x: 100, y: 100)
+        q.stop()
+        q.tick()
+        let stops = q.machine.state == .hidden
+        let checks: [String: Bool] = ["startsThere": startsThere, "ringOnce": ringsFirst == 1 && ringsSecond == 2, "glides": glides, "coveredHidden": covered, "backWhenFree": back,
+                                      "fadesAfterwards": gone, "off": off, "systemCursorAlone": firstStays, "readsSignal": reads, "stops": stops]
+        return ["states": log, "checks": checks, "ok": checks.values.allSatisfy { $0 }]
+    }
+
     /// Handry --test-pointer <dir>: for each mode (off, mouse, always) in <dir>/<mode>, a fresh mouse.json, then the
     /// real start → 0.1 s poll → 120 Hz frame path for 3.6 s, and 300 more frames called straight; only the window and
     /// the system cursor's hide/show are left out (no window, no cursor change). Prints the states, the frames, how
@@ -339,6 +405,9 @@ final class HandryPointer {
             out[mode] = ["states": states, "ticks": p.ticks, "timerFrames": timerFrames, "frames": p.frames, "renders": p.renders,
                          "maxDepth": p.maxDepth, "hides": hides, "shows": shows, "balanced": balanced, "ok": good]
         }
+        let second = testSecond(dir: dir)
+        out["second"] = second
+        ok = ok && second["ok"] as? Bool == true
         out["ok"] = ok
         if let data = try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys]), let line = String(data: data, encoding: .utf8) {
             print(line)
@@ -360,6 +429,183 @@ final class HandryPointer {
             print(line)
         }
         exit(0)
+    }
+}
+
+/// When and where the second pointer shows; no drawing, so it runs headless too.
+final class SecondMachine {
+    struct Signal {
+        var at: Double, until: Double   // seconds
+        var place: CGPoint              // global, from the top left
+        var window: Int                 // the window Handry works in
+        var ring: Bool                  // a click was made there: one ring when the pointer has arrived
+    }
+    enum State: String { case hidden, shown, fading }
+    static let glideTime = 0.35, fadeTime = 0.3, longest = 30.0
+
+    var signal: Signal?
+    /// The window on top at a point (the user's own over it: nothing is drawn there).
+    var ownerAt: (CGPoint) -> Int? = { _ in nil }
+    private(set) var state = State.hidden
+    private(set) var place = CGPoint.zero
+    private(set) var rings = 0
+    var onRing: (Double) -> Void = { _ in }
+    private var from = CGPoint.zero, to = CGPoint.zero, moveStart = 0.0, fadeStart = 0.0
+    private var lastWindow = 0, takenAt = 0.0, ringDue = false
+
+    func step(now: Double, on: Bool) {
+        if let s = signal, s.at > takenAt { take(s, now) }
+        if state != .hidden || signal != nil {
+            let t = min(1, max(0, (now - moveStart) / Self.glideTime))
+            let e = t * t * (3 - 2 * t)
+            place = t >= 1 ? to : CGPoint(x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e)
+        }
+        let fresh = on && signal.map { now < $0.until && now - $0.at <= Self.longest } == true
+        let want = fresh && ownerAt(place) == lastWindow
+        switch state {
+        case .hidden: if want { state = .shown }
+        case .shown:
+            if !want { state = .fading; fadeStart = now }
+            else if ringDue, place == to { ringDue = false; rings += 1; onRing(now) }
+        case .fading:
+            if want { state = .shown } else if now - fadeStart >= Self.fadeTime { state = .hidden }
+        }
+    }
+
+    private func take(_ s: Signal, _ now: Double) {
+        let firstHere = s.window != lastWindow || state == .hidden && now - takenAt > 60
+        takenAt = s.at
+        lastWindow = s.window
+        if s.ring { ringDue = true }
+        if firstHere { from = s.place; to = s.place; place = s.place; moveStart = now - Self.glideTime; return }
+        guard s.place != to else { return }
+        from = place; to = s.place; moveStart = now
+    }
+
+    func alpha(now: Double) -> Double {
+        switch state {
+        case .shown: return 1
+        case .fading: return max(0, 1 - (now - fadeStart) / Self.fadeTime)
+        case .hidden: return 0
+        }
+    }
+
+    func reset() { signal = nil; state = .hidden; ringDue = false }
+}
+
+/// The second pointer: where Handry works in a window behind the user's own (background mode). It lies directly above
+/// that window, so whatever the user has on top covers it, and it isn't drawn where another window owns the point. The
+/// system cursor is never hidden, moved or changed by it.
+final class SecondPointer {
+    let machine = SecondMachine()
+    private let signalFile: String, settingsFile: String
+    private let windowless: Bool
+    private var stamp: Date?
+    private var ignoreUpTo = 0.0
+    private var poll: Timer?, frame: Timer?
+    private var panel: NSPanel?
+    private var view: PointerView?
+    private var on = true, scale = 2.5
+    private var owner: (at: Double, place: CGPoint, window: Int?) = (0, .zero, nil)
+
+    init(home: String = "\(HOME)/.jevis", windowless: Bool = false) {
+        signalFile = (home as NSString).appendingPathComponent("mouse.json")
+        settingsFile = (home as NSString).appendingPathComponent("cursor.json")
+        self.windowless = windowless
+        machine.ownerAt = { [weak self] p in self?.topWindow(p) }
+        machine.onRing = { [weak self] now in self?.view?.ripples.append(now) }
+    }
+
+    func start() { poll = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.tick() } }
+
+    /// ⌥Esc and quit.
+    func stop() {
+        ignoreUpTo = HandryPointer.now()
+        machine.reset()
+        syncFrame()
+    }
+
+    /// The window list is asked at most 20 times a second, and only while there is something to show.
+    private func topWindow(_ p: CGPoint) -> Int? {
+        let now = HandryPointer.now()
+        if now - owner.at < 0.05, hypot(owner.place.x - p.x, owner.place.y - p.y) < 24 { return owner.window }
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let mine = Int(ProcessInfo.processInfo.processIdentifier)
+        let top = list.first { w in
+            guard (w[kCGWindowLayer as String] as? Int) == 0, (w[kCGWindowOwnerPID as String] as? Int) != mine, (w[kCGWindowAlpha as String] as? Double) ?? 1 > 0.05,
+                  let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { return false }
+            return r.contains(p)
+        }
+        owner = (now, p, top?[kCGWindowNumber as String] as? Int)
+        return owner.window
+    }
+
+    private func readSignal() {
+        guard let data = FileManager.default.contents(atPath: signalFile), let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["second"] as? Bool == true, let at = (json["at"] as? NSNumber)?.doubleValue, let until = (json["until"] as? NSNumber)?.doubleValue,
+              let x = (json["x"] as? NSNumber)?.doubleValue, let y = (json["y"] as? NSNumber)?.doubleValue, let window = (json["windowId"] as? NSNumber)?.intValue,
+              at / 1000 > ignoreUpTo else { return }
+        machine.signal = .init(at: at / 1000, until: until / 1000, place: CGPoint(x: x, y: y), window: window, ring: json["done"] as? Bool == true && json["kind"] as? String == "click")
+        // the pointer's own setting: off means off, and its size
+        let settings = FileManager.default.contents(atPath: settingsFile).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        on = settings?["mode"] as? String != "off"
+        scale = min(4, max(1.5, (settings?["scale"] as? NSNumber)?.doubleValue ?? 2.5))
+    }
+
+    func tick() {
+        let changed = (try? FileManager.default.attributesOfItem(atPath: signalFile))?[.modificationDate] as? Date
+        if changed != stamp { stamp = changed; readSignal() }
+        guard machine.signal != nil else { return }
+        machine.step(now: HandryPointer.now(), on: on)
+        syncFrame()
+        // the pile may have changed since the last look: still right above that window, under the user's own
+        if machine.state != .hidden, let window = machine.signal?.window { panel?.order(.above, relativeTo: window) }
+    }
+
+    private func syncFrame() {
+        if machine.state == .hidden {
+            frame?.invalidate(); frame = nil
+            panel?.orderOut(nil)
+            return
+        }
+        guard frame == nil, !windowless else { return }
+        if panel == nil {
+            let v = PointerView(frame: .zero)
+            view = v
+            let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            p.isOpaque = false
+            p.backgroundColor = .clear
+            p.hasShadow = false
+            p.ignoresMouseEvents = true
+            p.level = .normal   // an ordinary window's place in the pile: right above the one it points at
+            p.collectionBehavior = [.ignoresCycle, .fullScreenAuxiliary]
+            p.isReleasedWhenClosed = false
+            p.contentView = v
+            panel = p
+        }
+        view?.factor = CGFloat(scale) * 0.72
+        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.onFrame() }
+        RunLoop.main.add(t, forMode: .common)
+        frame = t
+        render()
+    }
+
+    private func onFrame() {
+        machine.step(now: HandryPointer.now(), on: on)
+        render()
+        if machine.state == .hidden { syncFrame() }
+    }
+
+    private func render() {
+        guard let view, let panel, machine.state != .hidden else { return }
+        let now = HandryPointer.now(), size = view.panelSize
+        view.alpha = CGFloat(machine.alpha(now: now))
+        view.now = now
+        let screenHeight = NSScreen.screens.first?.frame.height ?? 0
+        if panel.frame.size != size { panel.setContentSize(size) }
+        let origin = NSPoint(x: (machine.place.x - view.pad).rounded(), y: (screenHeight - machine.place.y - (size.height - view.pad)).rounded())
+        if panel.frame.origin != origin { panel.setFrameOrigin(origin) }
+        view.needsDisplay = true
     }
 }
 

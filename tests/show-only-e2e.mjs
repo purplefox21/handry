@@ -659,11 +659,11 @@ await check('Adım adım gösterme: numaralı adım screen_draw ile çizilir (st
 
 // ------------------------------------------------------------------------------------------------------------
 // The app: menu item, mark, the file (compiled into the temp folder only)
-await check('Uygulama: menüde Sessiz Mod\'un yanında "Sadece Göster", menü çubuğunda işaret, ipucu, durum dosyası menüden de yazılıp okunur (Swift kaynağı)', () => {
+await check('Uygulama: Mod menüsünde ve Ayarlar\'da "Sadece Göster", menü çubuğunda işaret, ipucu, durum dosyası menüden de yazılıp okunur (Swift kaynağı)', () => {
   const sw = fs.readFileSync(new URL('../app/macos/Handry.swift', import.meta.url), 'utf8');
   const bad = [];
-  if (!/detailsMenuItem\(\[voiceBarItem\(\), silentItem\(\), showOnlyItem\(\)\]\)/.test(sw)) bad.push('uygulama menüsünde yok');
-  if (!/detailsMenuItem\(\[voiceBarItem\(\), silentItem\(\), showOnlyItem\(\), watchMenuItem\(\)/.test(sw)) bad.push('durum menüsünde yok');
+  if (!/menu\.addItem\(showOnlyItem\(\)\)/.test(sw)) bad.push('Mod menüsünde yok');
+  if (!/case "showOnly": setShowOnlyMode\(on\)/.test(sw)) bad.push("Ayarlar'dan değişmiyor");
   if (!/L\("Sadece Göster \(yapma, göster\)", "Show Only \(show, don't do\)"\)/.test(sw)) bad.push('iki dilli ad yok');
   if (!/\(showOnlyModeOn \? " 👆" : ""\)/.test(sw)) bad.push('menü çubuğu işareti yok');
   if (!/tag == 926 \{ entry\.state = showOnlyModeOn/.test(sw)) bad.push('menü onayı dosyadan okunmuyor');

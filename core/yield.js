@@ -130,11 +130,12 @@ export const inside = fn => nested.run(true, fn);
  * Before a model's input tool: when the user touched something since the last time a model was told, wait until
  * they have been still for STILL_MS (at most MAX_WAIT_MS), then go ahead with the returned note; past that, throw
  * USER_BUSY and the tool does nothing. Returns null when there is nothing to wait for. `stopped`: the emergency stop.
+ * `behind`: would this call work behind the user's window (core/background.js)? Then nobody's hands meet: no waiting.
  */
-export async function beforeTool(name, { stopped = () => false } = {}) {
+export async function beforeTool(name, { stopped = () => false, behind = async () => false } = {}) {
   if (!INPUT_TOOLS.has(name) || nested.getStore() || isDirect() || !enabled()) return null;
   const first = pending();
-  if (!first) return null;
+  if (!first || await behind()) return null;
   const started = clock.now();
   signalInput('wait', MAX_WAIT_MS); // the app listens while we wait: it must see the user go on
   for (;;) {

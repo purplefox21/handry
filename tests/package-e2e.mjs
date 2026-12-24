@@ -66,6 +66,17 @@ try {
   check('the Jev key is not inside', leak(key).length === 0);
   const homes = leak(os.homedir());
   check("this Mac's home folder is not written in its files", homes.length === 0, homes.slice(0, 3).join(', '));
+  // The code inside is the hard-to-read copy (app/macos/minify.js): no comments (a line or two can sit inside a text, as in brain/agy.js), our name kept.
+  const code = files.filter(f => /\.(js|mjs)$/.test(f) && !f.includes('/node_modules/'));
+  const readable = code.filter(f => { const t = fs.readFileSync(f, 'utf-8'); return (t.match(/^\s*(\/\/ |\/\*\*)/gm) || []).length > 2 || !t.includes('Berat Olekli (purplefox)'); });
+  check('the code inside is not the readable source', code.length > 80 && readable.length === 0, readable.length ? readable.slice(0, 3).map(f => path.relative(root, f)).join(', ') : `${code.length} files`);
+  check('the unused hand-gesture library stays out', !names.some(n => n.includes('@mediapipe')));
+  if (process.argv.includes('--notarized')) {
+    const stapled = spawnSync('xcrun', ['stapler', 'validate', DMG], { encoding: 'utf-8' });
+    check("Apple's approval is attached to the disk image", stapled.status === 0, stapled.stdout.trim().split('\n').pop());
+    const gate = spawnSync('spctl', ['-a', '-vv', '-t', 'exec', app], { encoding: 'utf-8' });
+    check('macOS would open it without a warning', gate.status === 0 && /Notarized Developer ID/.test(gate.stderr), gate.stderr.trim().split('\n').slice(1).join(' · '));
+  }
   const config = JSON.parse(fs.readFileSync(path.join(root, 'handry.config.json'), 'utf-8'));
   check('the defaults hold no key or phone number', !config.captcha?.key && !config.notify?.imessageTo);
 
@@ -97,6 +108,10 @@ try {
     try { ping = await (await fetch(`http://127.0.0.1:${port}/api/ping`)).json(); } catch {}
   }
   check('the server starts from the read-only image', ping?.jevis === true, ping ? '' : logs.join('').slice(-300));
+  // The app only uses a server of its own version (Handry.swift › serverState), and the About window shows this number.
+  const shown = execFileSync('plutil', ['-extract', 'CFBundleShortVersionString', 'raw', path.join(contents, 'Info.plist')], { encoding: 'utf-8' }).trim();
+  const inside = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf-8')).version;
+  check('the About window, the package and the server say the same version', shown === inside && ping?.version === inside, `${shown} · ${inside} · ${ping?.version}`);
   const page = await fetch(`http://127.0.0.1:${port}/`).then(r => r.text()).catch(() => '');
   check('the window page opens', /<html/i.test(page));
   check('the starting recipes moved out of the app', fs.existsSync(path.join(home, 'recipes', 'sabah-rutini.json')));

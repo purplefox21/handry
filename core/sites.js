@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { homeDir } from './config.js';
 import { T } from './i18n.js';
+import { fence } from '../guard/untrusted.js';
 
 const MAX_NOTES = 20;
 const MAX_CHARS = 400;
@@ -52,5 +53,6 @@ export function removeNote(urlOrHost, number) {
 export function notesBlock(urlOrHost) {
   const notes = notesFor(urlOrHost);
   if (!notes.length) return '';
-  return [T(`📝 ${siteOf(urlOrHost)} için önceki oturumlardan notlar:`, `📝 Notes on ${siteOf(urlOrHost)} from earlier sessions:`), ...notes.slice(-8).map((n, i) => `${i + 1}. ${n.note} (${n.at})`)].join('\n');
+  // (S20-G) stored text is data: one block, marked (guard/untrusted.js)
+  return [T(`📝 ${siteOf(urlOrHost)} için önceki oturumlardan notlar:`, `📝 Notes on ${siteOf(urlOrHost)} from earlier sessions:`), fence(notes.slice(-8).map((n, i) => `${i + 1}. ${n.note} (${n.at})`).join('\n'), 'site')].join('\n');
 }

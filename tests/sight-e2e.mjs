@@ -34,6 +34,7 @@ const { resetConfig } = await import('../core/config.js');
 const { createTalk } = await import('../core/talk.js');
 const { createTalker } = await import('../core/talker.js');
 const { visualWhy, asksToSee, createSight, pointerLine, pointerWithin } = await import('../core/screen.js');
+const { stripMarks } = await import('../guard/untrusted.js');
 const { createPilot, settings, userContent, messageText } = await import('../core/pilot.js');
 resetConfig();
 
@@ -96,10 +97,11 @@ try {
   });
 
   await check('İmleç satırı: uygulama › düğme; pencere; boş yer; şifre alanının değeri yazılmaz; bilinmiyorsa boş', () => {
-    const a = pointerLine({ x: 640, y: 412.4, window: { app: 'Safari', title: '2048' }, control: { role: 'Button', name: 'Oyunu Başlatın' } });
-    const b = pointerLine({ x: 10, y: 20, window: { app: 'Photo Booth', title: 'Photo Booth' }, control: null });
-    const c = pointerLine({ x: 5, y: 5, window: null, control: null });
-    const d = pointerLine({ x: 5, y: 5, window: { app: 'Mail', title: '' }, control: { role: 'TextField', subrole: 'SecureTextField', name: '', value: 'gizli123' } });
+    const sm = x => stripMarks(x); // (S20-G) the line comes marked as data
+    const a = sm(pointerLine({ x: 640, y: 412.4, window: { app: 'Safari', title: '2048' }, control: { role: 'Button', name: 'Oyunu Başlatın' } }));
+    const b = sm(pointerLine({ x: 10, y: 20, window: { app: 'Photo Booth', title: 'Photo Booth' }, control: null }));
+    const c = sm(pointerLine({ x: 5, y: 5, window: null, control: null }));
+    const d = sm(pointerLine({ x: 5, y: 5, window: { app: 'Mail', title: '' }, control: { role: 'TextField', subrole: 'SecureTextField', name: '', value: 'gizli123' } }));
     const ok = a === '[İmleç (640, 412): Safari — "2048" › "Oyunu Başlatın" düğmesinin üstünde]' && b === '[İmleç (10, 20): Photo Booth penceresinin üstünde]'
       && /masaüstünde/.test(c) && !/gizli/.test(d) && pointerLine(null) === '';
     return { ok, note: [a, b, c, d].join('\n') };

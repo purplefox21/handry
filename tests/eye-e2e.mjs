@@ -57,7 +57,9 @@ const eyeOf = (reply, { delayMs = 0, usage: u = null } = {}) => () => E.createEy
   system: E.lookPrompt,
   transport: async ({ text, image }) => { seen.push({ text, image }); if (delayMs) await sleep(delayMs); return { text: typeof reply === 'function' ? reply(text) : reply, usage: u }; }
 });
-const textOf = r => (r.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n');
+// (S20-G) the eye's answer comes marked as data; these checks read the answer's words
+const { stripMarks } = await import('../guard/untrusted.js');
+const textOf = r => stripMarks((r.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n'));
 const deps = extra => ({ desktop: fakeDesktop, noServer: true, ...extra });
 
 let server = null;

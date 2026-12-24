@@ -19,7 +19,9 @@ export const INSTALLED = path.join(os.homedir(), 'Applications', `${APP.name}.ap
 export const OLD_INSTALLED = ['Handry.app', 'Foxie.app', 'Inaro.app'].filter(n => n !== `${APP.name}.app`).map(n => path.join(os.homedir(), 'Applications', n));
 export const BUNDLE_ID = 'studio.purpfox.foxie';
 
-export const APP_SOURCES = ['Handry.swift', 'Listener.swift', 'VoiceMode.swift', 'Fox.swift', 'Permissions.swift', 'Overlay.swift', 'Pen.swift', 'Cursor.swift', 'Watch.swift', 'NoAsk.swift', 'Presets.swift', 'Track.swift', 'Touch.swift'].map(f => path.join(ROOT, 'app', 'macos', f));
+const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf-8')).version;
+
+export const APP_SOURCES = ['Handry.swift', 'Listener.swift', 'VoiceMode.swift', 'Fox.swift', 'Permissions.swift', 'Startup.swift', 'Overlay.swift', 'Pen.swift', 'Cursor.swift', 'Watch.swift', 'NoAsk.swift', 'Presets.swift', 'Track.swift', 'Touch.swift'].map(f => path.join(ROOT, 'app', 'macos', f));
 export const APP_FRAMEWORKS = ['AppKit', 'WebKit', 'Carbon', 'AVFoundation', 'Speech', 'CoreAudio', 'ServiceManagement', 'JavaScriptCore', 'Vision', 'ScreenCaptureKit', 'CoreMedia', 'CoreVideo'].flatMap(f => ['-framework', f]);
 
 /** What macOS shows in its permission questions, in the language Handry speaks now. */
@@ -122,8 +124,8 @@ export function buildApp() {
     CFBundleDisplayName: APP.name,
     CFBundleExecutable: APP.name,
     CFBundlePackageType: 'APPL',
-    CFBundleShortVersionString: '1.0',
-    CFBundleVersion: '1',
+    CFBundleShortVersionString: VERSION, // the About window; package.js writes the same number
+    CFBundleVersion: VERSION,
     LSMinimumSystemVersion: '13.0',
     CFBundleIconFile: 'App',
     // What macOS shows in its permission questions: in the language Handry speaks when the app is built

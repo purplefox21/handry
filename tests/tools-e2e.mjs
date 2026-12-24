@@ -94,7 +94,9 @@ desktop.useFakeCapture((cmd, args) => {
   return { stdout: '' };
 });
 
-const call = async (name, args) => { calls = []; const r = await callTool(name, args); return { error: Boolean(r.isError), text: r.content.filter(c => c.type === 'text').map(c => c.text).join('\n'), images: r.content.filter(c => c.type === 'image') }; };
+// (S20-G) the screen's words come marked as data (guard/untrusted.js); these checks read the words
+const { stripMarks } = await import('../guard/untrusted.js');
+const call = async (name, args) => { calls = []; const r = await callTool(name, args); return { error: Boolean(r.isError), text: stripMarks(r.content.filter(c => c.type === 'text').map(c => c.text).join('\n')), images: r.content.filter(c => c.type === 'image') }; };
 
 try {
   desktop.lookAfterActions(true);

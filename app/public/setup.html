@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<!-- Handry · © 2026 Berat Olekli (purplefox) · github.com/purplefox21/handry -->
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{{APP}}</title>
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="setup.css">
+</head>
+<body class="setup-body">
+  <header class="setup-top">
+    <ol class="setup-steps" id="steps" aria-label="Kurulum adımları" data-en-aria-label="Setup steps">
+      <li data-step="ai"><button type="button" data-en="Your AI">Yapay zekân</button></li>
+      <li data-step="permissions"><button type="button" data-en="Permissions">İzinler</button></li>
+      <li data-step="apps"><button type="button" data-en="Add to Claude / ChatGPT">Claude / ChatGPT'ye ekle</button></li>
+      <li data-step="try"><button type="button" data-en="Try it">Dene</button></li>
+    </ol>
+    <button class="btn btn-ghost" id="laterBtn" type="button" data-en="Finish later">Sonra tamamla</button>
+  </header>
+
+  <main class="setup-main">
+    <section class="setup-step" data-step="welcome" hidden>
+      <h1 tabindex="-1" data-en="Welcome to {{APP}}">{{APP_DAT}} hoş geldin</h1>
+      <p class="setup-lead" data-en="Say it or type it, and {{APP}} does it on your Mac: it opens apps, clicks, types and uses websites for you. First, let's connect it. Nothing here needs a terminal or a code.">Söyle ya da yaz, {{APP}} Mac'inde yapsın: uygulama açar, tıklar, yazar, web sitelerini senin yerine kullanır. Önce onu bağlayalım. Hiçbir adımda terminal ya da kod bilmen gerekmiyor.</p>
+      <ul class="setup-what">
+        <li data-en="<b>Your AI.</b> Claude, ChatGPT or Gemini, on the plan you already have."><b>Yapay zekân.</b> Claude, ChatGPT ya da Gemini; zaten olan aboneliğinle.</li>
+        <li data-en="<b>Permissions.</b> macOS asks before an app may click and look at the screen."><b>İzinler.</b> macOS, bir uygulamanın tıklaması ve ekrana bakması için sana sorar.</li>
+        <li data-en="<b>Add to Claude / ChatGPT.</b> If you like, they can use {{APP}} too."><b>Claude / ChatGPT'ye ekle.</b> İstersen Claude ya da ChatGPT de {{APP_GEN}} ellerini kullanır.</li>
+      </ul>
+      <div class="setup-actions"><button class="btn btn-primary" data-next type="button" data-en="Start">Başla</button></div>
+      <p class="setup-lang"><button type="button" class="link-btn" data-lang="tr">Türkçe</button> · <button type="button" class="link-btn" data-lang="en">English</button></p>
+    </section>
+
+    <section class="setup-step" data-step="ai" hidden>
+      <h1 tabindex="-1" data-en="Which AI do you have?">Hangi yapay zekân var?</h1>
+      <p class="setup-lead" data-en="Bigger tasks, like filling in a form, are done by your own AI. One is enough.">Form doldurmak gibi büyük işleri kendi yapay zekân yapar. Biri yeter.</p>
+      <div class="setup-cards" id="aiList"></div>
+      <p class="setup-note" data-en="You sign in on the company's own page; {{APP}} never sees your password.">Girişi şirketin kendi sayfasında yaparsın; {{APP}} şifreni görmez.</p>
+      <div class="setup-actions">
+        <button class="btn btn-ghost" data-back type="button" data-en="Back">Geri</button>
+        <button class="btn btn-primary" id="aiNext" data-next type="button"></button>
+      </div>
+      <p class="setup-note" id="aiSkipNote" data-en="Without an AI, simple commands still work: volume, music, opening apps and sites. You can come back to this from the menu: {{APP}} › Setup.">Yapay zekâ olmadan da basit komutlar çalışır: ses, müzik, uygulama ve site açma. Buraya sonra menüden dönebilirsin: {{APP}} › Kurulum.</p>
+    </section>
+
+    <section class="setup-step" data-step="permissions" hidden>
+      <h1 tabindex="-1" data-en="Let {{APP}} use your Mac">{{APP_DAT}} Mac'ini kullanma izni ver</h1>
+      <p class="setup-lead" data-en="Click Allow, then turn on the switch next to {{APP}} in the window that opens. The row turns green by itself.">"İzin Ver"e bas, açılan pencerede {{APP_GEN}} yanındaki anahtarı aç. Satır kendiliğinden yeşile döner.</p>
+      <div class="setup-cards" id="permList" aria-live="polite"></div>
+      <p class="setup-note" id="permNote"></p>
+      <div class="setup-actions">
+        <button class="btn btn-ghost" data-back type="button" data-en="Back">Geri</button>
+        <button class="btn btn-primary" id="permNext" data-next type="button"></button>
+      </div>
+    </section>
+
+    <section class="setup-step" data-step="apps" hidden>
+      <h1 tabindex="-1" data-en="Let Claude and ChatGPT use {{APP}}">Claude ve ChatGPT, {{APP_ACC}} kullansın</h1>
+      <p class="setup-lead" data-en="Optional. Once connected, you can say &quot;fill in this form for me&quot; in Claude or ChatGPT and it uses {{APP}}'s hands. {{APP}} still asks you before anything risky.">İsteğe bağlı. Bağlayınca Claude'da ya da ChatGPT'de "şu formu doldur" dersin, o da {{APP_GEN}} ellerini kullanır. Riskli bir şeyden önce {{APP}} yine sana sorar.</p>
+      <div class="setup-cards" id="appList"></div>
+      <p class="setup-note" id="appNote" role="status"></p>
+      <div class="setup-actions">
+        <button class="btn btn-ghost" data-back type="button" data-en="Back">Geri</button>
+        <button class="btn btn-ghost" id="connectAll" type="button" hidden data-en="Connect all">Hepsini bağla</button>
+        <button class="btn btn-primary" data-next type="button" data-en="Continue">Devam</button>
+      </div>
+    </section>
+
+    <section class="setup-step" data-step="try" hidden>
+      <h1 tabindex="-1" id="tryTitle"></h1>
+      <div class="setup-cards" id="missingList"></div>
+      <p class="setup-lead" data-en="Pick one and watch what {{APP}} does.">Birini seç, {{APP_GEN}} ne yaptığını izle.</p>
+      <div class="setup-tries" id="tryList"></div>
+      <dl class="setup-keys">
+        <div><dt><kbd>⌥</kbd> <kbd>Space</kbd></dt><dd data-en="Open the bar and type">Çubuğu aç, yaz</dd></div>
+        <div><dt><kbd>⌥</kbd> <kbd>⇧</kbd> <kbd>Space</kbd></dt><dd data-en="Hold and talk">Basılı tut, konuş</dd></div>
+        <div><dt><kbd>⌥</kbd> <kbd>Esc</kbd></dt><dd data-en="Stop everything">Her şeyi durdur</dd></div>
+      </dl>
+      <div class="setup-actions">
+        <button class="btn btn-ghost" data-back type="button" data-en="Back">Geri</button>
+        <button class="btn btn-primary" id="doneBtn" type="button" data-en="Done">Bitti</button>
+      </div>
+      <p class="setup-note"><a href="/guide" target="_blank" rel="noopener" data-en="Everything {{APP}} can do is in the guide">{{APP_GEN}} yapabildiği her şey rehberde</a></p>
+    </section>
+  </main>
+  <script src="common.js"></script>
+  <script src="setup.js"></script>
+</body>
+</html>

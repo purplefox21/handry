@@ -38,7 +38,7 @@ const lines = name => { try { return fs.readFileSync(path.join(home, name), 'utf
 const said = () => lines('notify-test.log').map(n => n.message || n.imessage || '');
 const powered = () => lines('power-test.log').map(l => l.action);
 const waitFor = async (fn, ms = 15000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await sleep(150); } return false; };
-const session = status => fs.writeFileSync(path.join(sessionsDir, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: 's1', cwd: '/tmp/infiniteTales', name: 'iş geliştirme', entrypoint: 'claude-vscode', status, statusUpdatedAt: Date.now() }));
+const session = status => fs.writeFileSync(path.join(sessionsDir, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: 's1', cwd: '/tmp/endlessTales', name: 'iş geliştirme', entrypoint: 'claude-vscode', status, statusUpdatedAt: Date.now() }));
 const texts = sel => page.$$eval(sel, els => els.map(e => e.textContent.trim()));
 
 let passed = 0;

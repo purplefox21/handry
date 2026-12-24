@@ -49,8 +49,11 @@ import { ANSWERS } from './router.js';
 import { setActivity } from './activity.js';
 import { stepText } from './chats.js';
 import { noAsk as noAskMode } from '../guard/no-ask.js';
+import { liftStop } from '../guard/stop.js';
+import { fence, plain } from '../guard/untrusted.js';
 import { showOnlyOn, showOnlyLine, routesAllowed } from '../guard/show-only.js';
 import { recordTalkRoute } from './usage.js';
+import { backgroundLine } from './background.js';
 import { visualWhy, windowKey, pointerWithin, pointerLine } from './screen.js';
 import { whyCode } from './sight.js';
 import * as candidateList from './candidates.js';
@@ -142,6 +145,8 @@ const IGNORE_SIGN_MS = 10000;
 // the full screen block goes to the pilot again at least every this many turns, also when it didn't change
 const FULL_BLOCK_EVERY = 5;
 const hashOf = text => createHash('sha1').update(String(text)).digest('hex').slice(0, 16);
+/** Is the window in front (desktop.frontmost()) the one the snapshot is about? (the bundle, or the app's name; the title) */
+const sameWindow = (f, s) => (f.bundleId && s.bundleId ? f.bundleId === s.bundleId : fold(f.app) === fold(s.app)) && fold(f.window) === fold(s.window);
 /** (S17) the app in front is the candidates' app (unknown on either side: taken as the same) */
 const sameApp = (front, app) => !fold(front) || !fold(app) || fold(front) === fold(app);
 // the pilot's tools that are fine while a worker job runs (they don't touch what the job works on)
@@ -265,6 +270,10 @@ function voiceSettings() {
  *              pickCandidate, stillThere, clearCandidates, candidatesLine }); null: none
  *   instant    core/instant.js createInstant() (or a fake) or null: the front app's instant words (S19): { current,
  *              listed, allow, accept, forget, take, run }
+ *   preparing  core/prepare.js createPrepare() (or a fake) or null: what the pilot's turn would wait for, got ready while
+ *              the user still talks or types ({ sign, take }; prepare() below decides how much); null: nothing is
+ *   snapshot   () => core/screen.js snapshot: what is known about the screen right now, without waiting (is the window
+ *              in front mostly a picture)
  *   brakeTurn  () => void: a new pilot turn begins (core/brake.js › markTurn: the pilot's MCP process, which outlives
  *              turns, starts counting again); null: not told
  */
@@ -276,7 +285,8 @@ export function createTalk(deps) {
     pilot = null, pilotActing = () => true, busyElsewhere = () => false, defaultBrain = () => 'claude-code',
     noAsk = noAskMode, talkLog = process.env.JEVIS_HOME ? true : null,
     sight = null, rememberShot = () => {}, pointer = null, watchers = null,
-    sightMode = null, candidates = candidateList, instant = null, brakeTurn = null
+    sightMode = null, candidates = candidateList, instant = null, brakeTurn = null,
+    preparing = null, snapshot = () => null
   } = deps;
   const sightNow = () => { if (!sight) return 'off'; try { return (sightMode ? sightMode() : 'auto') || 'auto'; } catch { return 'auto'; } };
   const routeLog = typeof talkLog === 'function' ? talkLog : talkLog ? recordTalkRoute : null;
@@ -311,10 +321,10 @@ export function createTalk(deps) {
    * the pilot or the talker took as not for Handry: a short line for the bar and the island, never spoken, at most
    * once per 10 s (real use, S16: two people talked, 11 such words got nothing and the user thought Handry was deaf).
    */
-  function ignoreSign(onEvent) {
+  function ignoreSign(onEvent, why = 'ignored') {
     if (now() - ignoreSignAt < IGNORE_SIGN_MS) return false;
     ignoreSignAt = now();
-    try { onEvent({ type: 'talk', phase: 'note', sign: 'ignored', text: T('Duydum; bana söylenmedi sandım.', 'Heard it; took it as not for me.') }); } catch {}
+    try { onEvent({ type: 'talk', phase: 'note', sign: 'ignored', text: why === 'unsure' ? T('Tam anlayamadım, bir daha söyler misin?', "I didn't catch that, say it again?") : T('Duydum; bana söylenmedi sandım.', 'Heard it; took it as not for me.') }); } catch {}
     return true;
   }
 
@@ -603,6 +613,24 @@ export function createTalk(deps) {
     };
   }
 
+  /**
+   * Would the turn these unfinished words lead to want the window's picture? The words point at the screen or ask about
+   * seeing; or, from the second word on, the window is mostly a picture (or the always-look mode is on). Not for a plain
+   * command ("aşağı kaydır"): the rules do that one without a look. ('new' and 'miss' aren't prepared for: only the
+   * whole sentence shows whether it is a turn at all.)
+   */
+  function picturedWords(text) {
+    const mode = sightNow();
+    if (mode === 'off') return false;
+    const words = String(text || '').replace(WAKE, '').trim();
+    if (!words || quickStep(words)?.route) return false;
+    if (visualWhy({}, words)) return true;
+    if (fold(words).split(' ').length < 2) return false;
+    let snap = null;
+    try { snap = snapshot(); } catch {}
+    return Boolean(snap?.app && (mode === 'always' || visualWhy(snap, words)));
+  }
+
   /** "Yaptım: desktop_click(Kaydet), desktop_type(rapor)": a silent turn's line in the bar and in the chat. */
   const didLine = steps => {
     const list = steps.slice(0, 4).join(', ') + (steps.length > 4 ? ', …' : '');
@@ -614,18 +642,31 @@ export function createTalk(deps) {
    * rejected before doing anything): the caller then goes on with today's talker.
    */
   async function pilotPath({ u, id, t0, text, said, voice, opts, onEvent, lat, calledFirst, explicit, finish, contextNow, compose }) {
+    const began = Date.now(); // (real time, like the stop file's)
     const extra = [];
     if (busyElsewhere()) extra.push(T('[Başka bir iş çalışıyor; şimdi araç kullanma, sadece konuş]', '[Another task is running; use no tools now, only talk]'));
     const kept = notes.slice();
+    // what was got ready while the user was still talking or typing (core/prepare.js): used only when it still holds
+    const waitFrom = now();
+    let held = null;
+    try { held = preparing?.take({ endedAt: u.endedAt }) || null; } catch { held = null; }
     // (S16) the screen, the pointer and, for a window that is mostly a picture, its picture: side by side
-    const pointerP = pointer ? pointerWithin(pointer, 150) : Promise.resolve(null);
-    const look = () => (sight && !dialogOpen() ? Promise.resolve().then(sight).catch(() => null) : Promise.resolve(null));
+    const askPointer = () => pointerWithin(pointer, 150);
+    const pointerP = !pointer ? Promise.resolve(null) : held ? held.pointer(askPointer).catch(() => null) : askPointer();
+    const lookNow = () => (dialogOpen() ? Promise.resolve(null) : Promise.resolve().then(sight).catch(() => null));
+    const look = () => (!sight || dialogOpen() ? Promise.resolve(null) : held ? held.picture(lookNow).catch(() => null) : lookNow());
     // (S17) the picture balance: off never, always on every turn with the screen block, auto when visualWhy finds a
     // reason. The words alone (asked, deictic) start the picture at once, beside the read of the screen.
     const mode = sightNow();
     const textWhy = mode === 'off' ? '' : visualWhy({}, text);
     const early = textWhy ? look() : null;
-    const ctx = await contextNow(true);
+    let ctx = await contextNow(true);
+    // (the front window was asked just now: a block of another one, read a moment before a switch, is read again)
+    if (held && ctx.snap?.app) {
+      const f = await held.front();
+      if (f && !sameWindow(f, ctx.snap)) ctx = await contextNow(true, { changed: true });
+    }
+    lat.screenMs = now() - waitFrom;
     let why = textWhy;
     if (mode !== 'off' && !why) {
       const info = typeof pilot?.sessionInfo === 'function' ? pilot.sessionInfo() : null;
@@ -635,6 +676,8 @@ export function createTalk(deps) {
     }
     pilotMiss = false;
     const [where, picture] = await Promise.all([pointerP, early || (why ? look() : Promise.resolve(null))]);
+    lat.picMs = now() - waitFrom - lat.screenMs;
+    lat.prep = held ? held.how : 'none';
     const pic = picture?.base64 ? sightFor(picture, why) : null;
     const { message: words } = compose(ctx, { full: true, mem: true, extra, forPilot: true, pointerText: pointerLine(where), pictureText: pic?.line || '' });
     const message = pic?.attach ? { text: words, images: [{ base64: picture.base64, mimeType: picture.mimeType || 'image/jpeg' }] } : words;
@@ -647,6 +690,7 @@ export function createTalk(deps) {
       pilotSeen.picWin = { gen: info ? info.gen : 'next', key: windowKey(ctx.snap) || windowKey(picture) };
     } else pilotSeen.pic = null; // (a turn without a picture: the next one sends it whole again)
     lat.lane = 'pilot';
+    lat.waitMs = now() - waitFrom;
 
     // a turn runs: the new words join it (one answer for both); the newest request gets its events
     const running = pilotTurn;
@@ -664,6 +708,8 @@ export function createTalk(deps) {
       // (it ended just now: a turn of its own)
     }
 
+    // (a turn of its own is a new request: an old stop is over. ⌥Esc pressed while this one was getting ready: nothing starts)
+    if (!liftStop(began)) return finish('cancel');
     let resolveFinished;
     const pt = { id, text, startedAt: now(), steps: [], voice, sinks: [onEvent], added: [], stream: null, shown: '', locked: false, stopped: false, silenced: false, offTool: false, finished: new Promise(r => { resolveFinished = r; }) };
     pilotTurn = pt;
@@ -869,7 +915,7 @@ export function createTalk(deps) {
       // the routing record (numbers and flags only, never the words): ~/.jevis/talk/<day>.jsonl
       if (routeLog) {
         try {
-          routeLog({ t: t0, kind, path: lat.path || lat.lane || null, ms: lat.totalMs, heardMs: lat.heardMs, open: Boolean(u.open), named: lat.named ?? null, explicit: lat.explicit ?? null, strict: lat.strict ?? null, duringJob: lat.duringJob ?? null, conf: typeof u.confidence === 'number' && u.confidence >= 0 ? u.confidence : null, words: lat.words ?? null, source: u.source || null, img: lat.img ?? null, imgWhy: lat.imgWhy ?? null });
+          routeLog({ t: t0, kind, path: lat.path || lat.lane || null, ms: lat.totalMs, heardMs: lat.heardMs, open: Boolean(u.open), named: lat.named ?? null, explicit: lat.explicit ?? null, strict: lat.strict ?? null, duringJob: lat.duringJob ?? null, conf: typeof u.confidence === 'number' && u.confidence >= 0 ? u.confidence : null, words: lat.words ?? null, source: u.source || null, img: lat.img ?? null, imgWhy: lat.imgWhy ?? null, waitMs: lat.waitMs ?? null, screenMs: lat.screenMs ?? null, picMs: lat.picMs ?? null, prep: lat.prep ?? null });
         } catch {}
       }
       onEvent(ev);
@@ -988,7 +1034,10 @@ export function createTalk(deps) {
       if (end) onEvent({ type: 'talk', phase: 'note', text: loopLine(end) });
     }
     // speech recognition not sure while listening to everything: nothing is done with it
-    if (u.open && !named && !playing && !(candPick && explicit) && u.confidence != null && u.confidence >= 0 && u.confidence < voiceSettings().minConfidence) return finish('unsure');
+    if (u.open && !named && !playing && !(candPick && explicit) && u.confidence != null && u.confidence >= 0 && u.confidence < voiceSettings().minConfidence) {
+      if (explicit) ignoreSign(onEvent, 'unsure'); // (in a conversation the user is told; a real use: 33 of 169 were dropped without a word)
+      return finish('unsure');
+    }
 
     // "dur" / "sus": stop talking; with nothing being said, "dur" stops the job (as in the bar)
     if (HUSH.test(said)) {
@@ -1126,7 +1175,7 @@ export function createTalk(deps) {
     }
 
     /** What is on the screen now (full: the front window's controls too), at most 250 ms of waiting. */
-    const contextNow = full => Promise.race([Promise.resolve().then(() => context({ full })).catch(() => ({})), new Promise(r => setTimeout(() => r({}), 250))]);
+    const contextNow = (full, more = {}) => Promise.race([Promise.resolve().then(() => context({ full, ...more })).catch(() => ({})), new Promise(r => setTimeout(() => r({}), 250))]);
     /**
      * The message for the talker or the pilot: how it came, the screen (the full block when fresh), the job,
      * a dialog, what happened while it was quiet (consume: false leaves those for the next message), memory lines.
@@ -1144,8 +1193,8 @@ export function createTalk(deps) {
       if (same) lines.push(same);
       else if (screenFull) {
         const sec = (Math.max(0, ctx.screenAgeMs) / 1000).toFixed(1);
-        lines.push(T(`[Ekranda şu an (${sec.replace('.', ',')} sn önce okundu):\n${screenFull}]`, `[Ekranda şu an / on screen now (read ${sec} s ago):\n${screenFull}]`));
-      } else if (ctx.screen) lines.push(T(`[Ekranda: ${ctx.screen}]`, `[On screen: ${ctx.screen}]`));
+        lines.push(fence(T(`[Ekranda şu an (${sec.replace('.', ',')} sn önce okundu):\n${screenFull}]`, `[Ekranda şu an / on screen now (read ${sec} s ago):\n${screenFull}]`), 'screen'));
+      } else if (ctx.screen) lines.push(T(`[Ekranda: ${plain(ctx.screen)}]`, `[On screen: ${plain(ctx.screen)}]`));
       // (S16) where the mouse pointer is and what is under it; the front window's picture with this message
       if (pointerText) lines.push(pointerText);
       if (pictureText) lines.push(pictureText);
@@ -1159,6 +1208,7 @@ export function createTalk(deps) {
       try { askOff = Boolean(noAsk()); } catch {}
       // "Sadece göster" (read only here: the app's menu and the voice rule turn it on): nothing is done to the Mac, only shown
       if (showOnlyOn()) lines.push(showOnlyLine());
+      if (forPilot && backgroundLine()) lines.push(backgroundLine());
       if (askOff) lines.push(T(`[Kullanıcı Sormadan Yap modunu açtı: para dışındaki işler için "emin misin", "silinsin mi" diye sorma, yap. Para (öde, satın al, sipariş, abone ol) yine ${APP.genitive} kendi penceresiyle sorulur.]`,
         `[The user turned on do-without-asking: for anything but money don't ask "are you sure", "should I delete it": do it. Money (pay, buy, order, subscribe) is still asked by ${APP_NAME}'s own dialog.]`));
       if (dialogOpen()) lines.push(T('[Bir onay penceresi açık ve kullanıcının cevabını bekliyor]', '[A confirmation dialog is open, waiting for the user]'));
@@ -1171,7 +1221,7 @@ export function createTalk(deps) {
       if (remembered && mem) {
         let found = '';
         try { found = remembered(text) || ''; } catch {}
-        if (found) lines.push(T(`[Hafızadan:\n${found}]`, `[From memory:\n${found}]`));
+        if (found) lines.push(T(`[Hafızadan:\n${fence(found, 'memory')}]`, `[From memory:\n${fence(found, 'memory')}]`));
       }
       return { screenFull, message: `${lines.join('\n')}\n${voice ? T('Duyulan', 'Heard') : T('Yazılan', 'Typed')}: "${text}"` };
     };
@@ -1501,6 +1551,21 @@ export function createTalk(deps) {
       const stop = talksOver(text, speaker.recent(ECHO_MS));
       if (stop) { speaker.hush(); lastExchangeAt = now(); }
       return { hushed: stop };
+    },
+    /**
+     * The user is still talking (live words: voice mode, push to talk, after the wake word) or typing in the bar: what
+     * the turn will wait for is got ready on this Mac (core/prepare.js). open: heard while listening all the time.
+     * The words only decide how much, here and now: never kept, logged or sent on. The room's talk (open, no name, no
+     * conversation going, or Handry's own voice in the microphone) gets a read of the screen's names and nothing else.
+     */
+    prepare({ text = '', open = false, brainId } = {}) {
+      if (!preparing) return { on: false };
+      const t = now();
+      const meant = !open || (!speaker?.speaking() && (NAMED.test(text) || t - lastExchangeAt < voiceSettings().conversationSec * 1000
+        || Boolean(lastJob?.asking) || t - pilotAskedAt < PILOT_ASKED_MS));
+      // (no pilot: today's talker takes names only)
+      const hot = meant && pilotFits({ brainId });
+      return preparing.sign({ hot, picture: () => picturedWords(text) });
     },
     hush: () => speaker?.hush() || false,
     /** GET /api/talk/instant: the instant words of the app in front now ([] unless voice mode, no card, a profile). */

@@ -5,7 +5,7 @@ import { config, saveState } from './config.js';
 import { tryFast } from './router.js';
 import { runRecipe, listRecipes, slug } from './recipes.js';
 import { learnFromRun, recordOutcome } from './learn.js';
-import { getBrain } from '../brain/index.js';
+import { getBrain, otherUsableBrain } from '../brain/index.js';
 import { clearStop } from '../guard/stop.js';
 import { setActivity } from './activity.js';
 import { currentChat, newChat, addUser, addAnswer, brainTurn, brainDone, stepText, NEW_CHAT } from './chats.js';
@@ -14,7 +14,9 @@ import * as marks from '../hands/marks.js';
 import { APP_NAME } from './brand.js';
 import { T } from './i18n.js';
 import { screenSense, screenBlock } from './screen.js';
+import { plain } from '../guard/untrusted.js';
 import { showOnlyOn, showOnlyLine } from '../guard/show-only.js';
+import { backgroundLine } from './background.js';
 
 // Brains get the local date and time with each message ("yarın 9'da" needs
 // it). It rides in the message, not the system prompt, so prompt caching holds.
@@ -59,7 +61,8 @@ async function screenNow() {
     const tab = tabs.find(t => t.type === 'page' && !/^(devtools|chrome-extension|chrome):/.test(t.url) && !(ui && t.url.includes(ui)));
     if (tab) parts.push(T(`${APP_NAME} Chrome'da açık sekme "${clip(tab.title, 60)}" (${clip(tab.url, 90)})`, `open tab in ${APP_NAME}'s Chrome: "${clip(tab.title, 60)}" (${clip(tab.url, 90)})`));
   } catch {}
-  return parts.join('; ');
+  // (S20-G) the window and tab titles are the screen's words: look-alike marks made plain, an order tagged (guard/untrusted.js)
+  return plain(parts.join('; '));
 }
 
 // "Claude (Sonnet 5.5)" rather than the name of the program Claude runs in.
@@ -273,22 +276,29 @@ export async function runCommand({ text, command = '', brainId = config().brain.
       if (quick.brainNote) note = [note, quick.brainNote].filter(Boolean).join('\n');
       if (command && command !== text) note = [note, T(`[Konuşan model bunu şöyle anladı: ${command}]`, `[The talker understood this as: ${command}]`)].filter(Boolean).join('\n');
     }
-    const brain = brainFor();
+    let brain = brainFor();
     // What is prepared before the brain starts, all at once (it was one after the other): is the brain there, the
     // screen block (a read at most 5 s old, waiting up to 700 ms for one), the front app and the Chrome tab (≤ 600 ms)
     const usableP = brain.available ? brain.available().catch(err => ({ ok: false, reason: err.message })) : Promise.resolve({ ok: true });
     const seenP = drawing ? Promise.resolve('') : screenSeen(sense, source);
     const nowP = chat ? screenNow() : Promise.resolve('');
-    // No brain yet (Claude isn't installed): say what to do, instead of an error from a program that isn't there.
+    // The chosen AI isn't connected: another one the user signed in to takes the job (said in a status line). With
+    // none at all, say what to do instead of an error from a program that isn't there.
     const usable = await usableP;
     if (!usable.ok) {
-      return record(finish({ text: T(`Bu iş için ${APP_NAME} Claude'a ihtiyaç duyuyor, ama Claude henüz bağlı değil (${usable.reason}). Ses, müzik, uygulama açma gibi basit komutları onsuz yapabilirim. Bağlamak için büyük pencerede "Claude'u Kur"a bas.`,
-        `${APP_NAME} needs Claude for this, and Claude isn't connected yet (${usable.reason}). I can do simple commands like volume, music or opening apps without it. To connect it, click "Install Claude" in the main window.`) }, { noBrain: true }), 'fast');
+      const other = brainOverride ? null : await otherUsableBrain(brain.id);
+      if (!other) {
+        return record(finish({ text: T(`Bu iş için bir yapay zekâ gerekiyor ve henüz bağlı değil. Ses, müzik, uygulama açma gibi basit komutları onsuz yapabilirim. Claude, ChatGPT ya da Gemini'yi bağlamak için menüden ${APP_NAME} › Kurulum'u aç.`,
+          `This needs an AI, and none is connected yet. I can do simple commands like volume, music or opening apps without one. To connect Claude, ChatGPT or Gemini, open ${APP_NAME} › Setup in the menu.`) }, { noBrain: true }), 'fast');
+      }
+      emit({ type: 'status', text: T(`${brain.label} bağlı değil (${usable.reason}); bunu ${other.label} yapıyor.`, `${brain.label} isn't connected (${usable.reason}); ${other.label} does this one.`) });
+      brain = other;
     }
     const [seen, onScreen] = await Promise.all([seenP, nowP]);
     let asked = (drawing ? `${text}\n\n${T('[Kullanıcı ekranda bir yer çizdi/işaretledi ve bunu onun hakkında soruyor: önce screen_marks çağır.]', '[The user drew on / marked something on the screen and asks this about it: call screen_marks first.]')}`
       : text) + (note ? `\n\n${note}` : '');
     if (seen) asked += `\n\n${seen}`;
+    if (backgroundLine()) asked += `\n\n${backgroundLine()}`; // "arkada çalış" (core/background.js)
     if (showOnlyOn()) asked += `\n\n${showOnlyLine()}`; // "sadece göster" modu (guard/show-only.js)
     // one brain run in the chat's own session for that model, told what happened without it and what is on screen now
     const runBrain = async ({ message, model: m, onEvent: ev = emit, signal: sig = signal }) => {

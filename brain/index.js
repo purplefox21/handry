@@ -41,6 +41,20 @@ export function getBrain(id) {
   return brain;
 }
 
+/** The AIs a person signs in to with their own plan, in the order Handry tries them (the setup page's three cards). */
+export const PLAN_BRAINS = ['claude-code', 'codex', 'google'];
+
+/** Another AI that is installed and signed in, when the chosen one isn't; null when there is none. */
+export async function otherUsableBrain(id) {
+  if (process.env.JEVIS_TEST_BRAIN) return null;
+  for (const other of PLAN_BRAINS.filter(x => x !== id)) {
+    const brain = BRAINS.find(b => b.id === other);
+    const state = await brain.available().catch(() => ({ ok: false }));
+    if (state.ok) return brain;
+  }
+  return null;
+}
+
 export async function listBrains() {
   return Promise.all(BRAINS.map(async b => {
     const state = await b.available().catch(err => ({ ok: false, reason: err.message }));

@@ -13,27 +13,28 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'handry-setup-'));
 let pass = 0, fail = 0;
 const check = (name, ok, extra = '') => { ok ? pass++ : fail++; console.log(`${ok ? '✅' : '❌'} ${name}${extra ? ` (${extra})` : ''}`); };
 
-function inChild(code, { lang = 'tr' } = {}) {
+function inChild(code, { lang = 'tr', env = {} } = {}) {
   const out = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
     cwd: ROOT, encoding: 'utf-8', timeout: 60000,
-    env: { PATH: '/usr/bin:/bin', HOME: home, JEVIS_HOME: path.join(home, '.jevis'), JEVIS_LANG: lang, JEVIS_JEV: 'off', JEVIS_SETUP_DRY: '1' }
+    env: { PATH: '/usr/bin:/bin', HOME: home, JEVIS_HOME: path.join(home, '.jevis'), JEVIS_LANG: lang, JEVIS_JEV: 'off', JEVIS_SETUP_DRY: '1', JEVIS_CODEX_BIN: '', JEVIS_AGY_BIN: '', ...env }
   });
   try { return JSON.parse(out.stdout.trim().split('\n').pop()); } catch { return { failed: (out.stderr || out.stdout).slice(-400) }; }
 }
 const STATE = `const { setupState } = await import('./core/setup.js'); console.log(JSON.stringify(await setupState()));`;
 
 let s = inChild(STATE);
-check('without Claude the card says so', s.claude?.installed === false && s.claude?.loggedIn === false, s.failed || '');
+const ai = (state, id) => state.ais?.find(a => a.id === id) || {};
+check('nothing connected: three AIs offered, none ready', s.ais?.map(a => a.name).join() === 'Claude,ChatGPT,Gemini' && s.ais.every(a => !a.installed && !a.ready) && s.ready === false, s.failed || '');
 check('Chrome is checked', typeof s.chrome === 'boolean');
 
 const run = inChild(`const { runCommand } = await import('./core/runner.js');
 const out = await runCommand({ text: 'şu formu baştan sona doldur ve kaydet', source: 'test', fast: false, onEvent: () => {} });
 console.log(JSON.stringify({ text: out.text, noBrain: out.noBrain }));`);
-check('a bigger task without Claude says what to do', run.noBrain === true && /Claude'u Kur/.test(run.text || ''), run.failed || '');
+check('a bigger task without Claude says what to do', run.noBrain === true && /Claude, ChatGPT ya da Gemini.*Kurulum/.test(run.text || ''), run.failed || '');
 const runEn = inChild(`const { runCommand } = await import('./core/runner.js');
 const out = await runCommand({ text: 'fill in this whole form and save it', source: 'test', fast: false, onEvent: () => {} });
 console.log(JSON.stringify({ text: out.text }));`, { lang: 'en' });
-check('in English too', /Install Claude/.test(runEn.text || ''), runEn.failed || '');
+check('in English too', /Claude, ChatGPT or Gemini.*Setup/.test(runEn.text || ''), runEn.failed || '');
 
 // A fake claude in ~/.local/bin, where the installer puts the real one
 const bin = path.join(home, '.local', 'bin');
@@ -42,23 +43,91 @@ const flag = path.join(home, 'signed-in');
 fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nif [ -f ${JSON.stringify(flag)} ]; then echo '{"loggedIn":true}'; else echo '{"loggedIn":false}'; fi\n`, { mode: 0o755 });
 
 s = inChild(STATE);
-check('Claude found where its installer puts it', s.claude?.installed === true, s.failed || '');
-check('not signed in yet', s.claude?.loggedIn === false);
+check('Claude found where its installer puts it', ai(s, 'claude-code').installed === true, s.failed || '');
+check('not signed in yet', ai(s, 'claude-code').ready === false && s.ready === false);
+const out1 = inChild(`const { available, signedOut } = await import('./brain/claude-code.js'); const before = signedOut(); const a = await available();
+const talker = (await import('./core/talker.js')).createTalker(); const pilot = (await import('./core/pilot.js')).createPilot();
+console.log(JSON.stringify({ before, a, after: signedOut(), talker: talker.available(), pilot: pilot.available() }));`, { env: { JEVIS_PILOT: 'on', JEVIS_TALKER: 'on' } });
+check('installed but signed out: no job, talker or pilot turn is sent to it', out1.before === false && out1.a?.ok === false && out1.after === true && out1.talker?.ok === false && out1.pilot?.ok === false, out1.failed || JSON.stringify(out1));
 
-const login = inChild(`const { loginClaude } = await import('./core/setup.js'); console.log(JSON.stringify(loginClaude()));`);
-const script = login.file ? fs.readFileSync(login.file, 'utf-8') : '';
-check('signing in is a window that runs Claude\'s own login', login.opened === true && script.includes('auth login') && (fs.statSync(login.file).mode & 0o111) !== 0, login.failed || '');
+for (const [id, command, args] of [['claude-code', 'claude', 'auth login'], ['codex', 'codex', 'login'], ['google', 'agy', 'login']]) {
+  if (id !== 'claude-code') fs.writeFileSync(path.join(bin, command), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const login = inChild(`const { loginAI } = await import('./core/setup.js'); console.log(JSON.stringify(loginAI('${id}')));`);
+  const script = login.file ? fs.readFileSync(login.file, 'utf-8') : '';
+  check(`${id}: signing in is a window that runs its own login, tells how it went and brings Handry back`, login.opened === true && script.includes(`${command}' ${args}; then`) && /else/.test(script) && script.includes('open -b studio.purpfox.foxie')
+    && spawnSync('/bin/zsh', ['-n', login.file]).status === 0 && (fs.statSync(login.file).mode & 0o111) !== 0, login.failed || '');
+}
+for (const f of ['codex', 'agy']) fs.rmSync(path.join(bin, f));
 
 fs.writeFileSync(flag, '');
 s = inChild(STATE);
-check('signed in: the card sees it', s.claude?.loggedIn === true);
+check('signed in: the card sees it', ai(s, 'claude-code').ready === true && s.ready === true);
+
+// ChatGPT: `codex login status` ends with 0 / 1 (codex-cli 0.178)
+const codexFlag = path.join(home, 'codex-in'), codexBin = path.join(home, 'codex'), codexSeen = path.join(home, 'codex-args.json');
+fs.writeFileSync(codexBin, `#!${process.execPath}
+const fs = require('node:fs'), a = process.argv.slice(2);
+if (a[0] === 'login') { const ok = fs.existsSync(${JSON.stringify(codexFlag)}); console.log(ok ? 'Logged in using ChatGPT' : 'Not logged in'); process.exit(ok ? 0 : 1); }
+fs.writeFileSync(${JSON.stringify(codexSeen)}, JSON.stringify(a));
+const say = o => console.log(JSON.stringify(o));
+say({ type: 'thread.started', thread_id: 't1' });
+if (process.env.FAKE_CODEX === 'limit') { say({ type: 'turn.failed', error: { message: "You've hit your usage limit" } }); process.exit(1); }
+say({ type: 'item.started', item: { id: '1', type: 'mcp_tool_call', server: 'handry', tool: 'desktop_apps', arguments: {} } });
+say({ type: 'item.completed', item: { id: '1', type: 'mcp_tool_call', server: 'handry', tool: 'desktop_apps', result: 'Finder', status: 'completed' } });
+say({ type: 'item.completed', item: { id: '2', type: 'agent_message', text: 'Finder açık.' } });
+say({ type: 'turn.completed', usage: { input_tokens: 10, cached_input_tokens: 4, output_tokens: 3 } });
+`, { mode: 0o755 });
+const withCodex = { env: { JEVIS_CODEX_BIN: codexBin } };
+s = inChild(STATE, withCodex);
+check('ChatGPT installed, not signed in', ai(s, 'codex').installed === true && ai(s, 'codex').ready === false, s.failed || '');
+fs.writeFileSync(codexFlag, '');
+s = inChild(STATE, withCodex);
+check('ChatGPT signed in', ai(s, 'codex').ready === true);
+
+const CODEX_RUN = opts => `const { run } = await import('./brain/codex.js'); const ev = []; let out, error = '';
+try { out = await run({ text: '-x hangi uygulamalar açık', onEvent: e => ev.push(e), ...${JSON.stringify(opts)} }); } catch (err) { error = err.message; } console.log(JSON.stringify({ out, ev, error }));`;
+let cx = inChild(CODEX_RUN({}), withCodex);
+let args = JSON.parse(fs.readFileSync(codexSeen, 'utf-8'));
+const over = args.filter((_, i) => args[i - 1] === '-c');
+check('ChatGPT does a task: tool call, answer, session', cx.out?.text === 'Finder açık.' && cx.out?.sessionId === 't1' && cx.ev?.some(e => e.type === 'tool' && e.name === 'desktop_apps') && cx.ev?.some(e => e.type === 'tool_result' && e.text === 'Finder'), cx.failed || cx.error);
+check('only Handry\'s tools: no shell, no web search, read-only, not the user\'s own Codex settings', args.includes('--ignore-user-config') && args[args.indexOf('--disable') + 1] === 'shell_tool' && over.includes('web_search="disabled"') && over.includes('sandbox_mode="read-only"')
+  && over.some(o => o.startsWith('mcp_servers.handry.command=')) && over.some(o => /^mcp_servers\.handry\.env=\{.*JEVIS_TOOLSET=/.test(o)) && over.some(o => o.startsWith('developer_instructions=')));
+check('the task is an argument, never an option', args.at(-2) === '--' && args.at(-1).startsWith('-x'));
+cx = inChild(CODEX_RUN({ sessionId: 't1' }), withCodex);
+args = JSON.parse(fs.readFileSync(codexSeen, 'utf-8'));
+check('the next task goes on in the same session', args[1] === 'resume' && args.slice(-3)[0] === '--' && args.at(-2) === 't1', cx.failed || cx.error);
+cx = inChild(CODEX_RUN({}), { env: { JEVIS_CODEX_BIN: codexBin, FAKE_CODEX: 'limit' } });
+check('the plan\'s limit is said in plain words', /limiti doldu/.test(cx.error || ''), cx.failed || cx.error);
+
+// Claude signed out, ChatGPT signed in: ChatGPT does it, and says so
+fs.rmSync(flag);
+const other = inChild(`const { runCommand } = await import('./core/runner.js'); const ev = [];
+const out = await runCommand({ text: 'şu formu baştan sona doldur ve kaydet', source: 'test', fast: false, learn: async () => ({}), sense: null, onEvent: e => ev.push(e) });
+console.log(JSON.stringify({ text: out.text, brain: out.brain, said: ev.filter(e => e.type === 'status').map(e => e.text) }));`, withCodex);
+check('the chosen AI isn\'t connected: the connected one takes the job', other.brain === 'codex' && other.text === 'Finder açık.' && other.said?.some(t => /bağlı değil.*ChatGPT/.test(t)), other.failed || JSON.stringify(other).slice(0, 300));
+fs.writeFileSync(flag, '');
+
+const USE = id => `const { setupRequest } = await import('./core/setup.js'); const r = setupRequest('use', { id: ${JSON.stringify(id)} }); const { config } = await import('./core/config.js'); console.log(JSON.stringify({ r, now: config().brain.default, tools: config().brain.toolset }));`;
+fs.writeFileSync(path.join(home, '.jevis', 'config.json'), JSON.stringify({ language: 'tr', brain: { toolset: 'all' } }));
+let used = inChild(USE('codex'));
+const kept = JSON.parse(fs.readFileSync(path.join(home, '.jevis', 'config.json'), 'utf-8'));
+check('"Use this one" is kept, the other settings stay', used.now === 'codex' && kept.language === 'tr' && kept.brain.toolset === 'all', used.failed || JSON.stringify(used));
+used = inChild(USE('nope'));
+check('an unknown AI is refused', used.r?.status === 400 && used.now === 'codex');
+fs.writeFileSync(path.join(home, '.jevis', 'config.json'), '{ broken');
+used = inChild(USE('google'));
+check('a settings file that can\'t be read is left alone', used.r?.status === 500 && fs.readFileSync(path.join(home, '.jevis', 'config.json'), 'utf-8') === '{ broken');
+fs.rmSync(path.join(home, '.jevis', 'config.json'));
+
+for (const [id, url] of [['claude-code', 'https://claude.ai/install.sh'], ['codex', 'https://chatgpt.com/codex/install.sh'], ['google', 'https://antigravity.google/cli/install.sh']]) {
+  const inst = inChild(`const { installAI } = await import('./core/setup.js'); console.log(JSON.stringify(installAI('${id}')));`, { env: { HOME: path.join(home, 'nobody'), PATH: '/usr/bin:/bin' } });
+  // (a Mac where it is already installed outside the home folder installs nothing)
+  check(`${id}: the installer is the company's own, over https`, inst.script ? inst.script.includes(`curl -fsSL ${url} |`) : inst.installing === false, inst.failed || (inst.script ? '' : 'already on this Mac'));
+}
 
 inChild(`const { dismissSetup } = await import('./core/setup.js'); console.log(JSON.stringify(dismissSetup()));`);
 s = inChild(STATE);
 check('"Skip for now" is remembered', s.dismissed === true);
-
-const installer = fs.readFileSync(path.join(ROOT, 'core', 'setup.js'), 'utf-8');
-check('the installer is Claude\'s own, over https', /https:\/\/claude\.ai\/install\.sh/.test(installer));
 
 for (const [lang, title, must] of [['tr', 'Rehber', ['Kurulum', 'Sorun giderme', 'Kaydı Sıfırla', 'Acil durdurma']], ['en', 'Guide', ['Install', 'Troubleshooting', 'Reset Entry', 'Emergency stop']]]) {
   const page = inChild(`const { guidePage } = await import('./core/guide.js'); console.log(JSON.stringify({ html: guidePage() }));`, { lang });

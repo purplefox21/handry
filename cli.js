@@ -77,6 +77,8 @@ Uygulama ve kurulum
   connect [list | <id> | remove <id>] Handry'yi MCP olarak bağla: claude-code, claude-app, codex, gemini, cursor
   voice [show | engine mac|gemini | voice <ad> | model <ad> | key [remove]]  Konuşma sesi: Mac ya da Gemini (anahtar stdin'den)
   jev [show | key [remove] | test]  Jev (TypeSafe) anahtarı: göster, kaydet (stdin'den ya da gizli), kaldır, dene
+  background [show | on | off | probe <uygulama> [--yes] [--type]]
+                                      Ben çalışırken arkada çalış: ayar, uygulamalarda öğrenilenler, bir uygulamada zararsız deneme
   update [check | on | off]           Güncelleme haberi: durum, şimdi denetle, günlük denetimi aç/kapat
   app build | app install | app open  Menü çubuğu uygulaması (⌥Space, ⌥⇧Space bas-konuş, ⌥Esc durdur)
   app package                         İndirilecek uygulama: Applications'a sürüklenen DMG
@@ -153,6 +155,8 @@ App and setup
   connect [list | <id> | remove <id>] Connect Handry as MCP: claude-code, claude-app, codex, gemini, cursor
   voice [show | engine mac|gemini | voice <name> | model <name> | key [remove]]  Speaking voice: Mac or Gemini (key from stdin)
   jev [show | key [remove] | test]  Jev (TypeSafe) key: show, save (from stdin or typed hidden), remove, test
+  background [show | on | off | probe <app> [--yes] [--type]]
+                                      Work in the background while I work: the setting, what was learned per app, a harmless trial in one app
   update [check | on | off]           Update notice: status, check now, daily check on/off
   app build | app install | app open  Menu bar app (⌥Space, ⌥⇧Space push-to-talk, ⌥Esc stop)
   app package                         The downloadable app: a DMG to drag to Applications
@@ -342,6 +346,18 @@ async function profileCommandCli() {
   return T('Kullanım: profile [list | show <id> | check <id>]', 'Usage: profile [list | show <id> | check <id>]');
 }
 
+/** node cli.js background …: working behind the user's window (core/background.js, hands/background-probe.js). */
+async function backgroundCli() {
+  const bg = await import('./core/background.js');
+  const { probe, rememberedLines } = await import('./hands/background-probe.js');
+  const [sub = 'show', ...rest] = args;
+  if (sub === 'probe') return (await probe(rest.join(' '), { yes: flags.has('--yes'), type: flags.has('--type') })).text;
+  if (sub === 'on' || sub === 'off') bg.setBackgroundMode(sub);
+  else if (sub !== 'show') return help();
+  const known = rememberedLines(bg.knownApps());
+  return [`${T('Ben çalışırken arkada çalış', 'Work in the background while I work')}: ${bg.backgroundMode() === 'on' ? T('açık', 'on') : T('kapalı', 'off')}`, ...(known.length ? [T('Uygulamalarda işe yarayan yollar (çalışan / denenen):', 'What works in which app (worked / tried):'), ...known.map(l => `  ${l}`)] : [])].join('\n');
+}
+
 /** node cli.js voice …: the speaking voice (voice/gemini.js). The key is read from stdin or typed hidden, never from argv. */
 async function voiceCli() {
   const g = await import('./voice/gemini.js');
@@ -444,6 +460,7 @@ async function run() {
     return [...rows.map(r => [`${r.label.padEnd(10)} ${r.main}`, ...r.lines.map(l => `           ${l}`)].join('\n')), '', note].join('\n');
   }
   if (cmd === 'voice') return voiceCli();
+  if (cmd === 'background') return backgroundCli();
   if (cmd === 'jev') return jevCli();
   if (cmd === 'update') {
     const u = await import('./core/update.js');

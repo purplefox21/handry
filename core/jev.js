@@ -17,7 +17,7 @@ const API_URL = process.env.JEVIS_JEV_URL || 'https://api.typesafe.ai/v1/systemo
 const NONE = 'None of these elements matches the instruction';
 
 // The key: TYPESAFE_API_KEY / JEV_KEY in the environment, else <project>/.env, else ~/.jevis/.env (the file
-// Settings › Jev writes: core/jev-key.js). Kept in memory, read again when the environment or either file
+// Settings › Advanced › Jev writes: core/jev-key.js). Kept in memory, read again when the environment or either file
 // changes (Settings, `node cli.js jev key`), so a new key works without restarting the server.
 let cached = null; // { key, source, stamp }
 const PROJECT_ENV = path.join(ROOT, '.env');
@@ -49,7 +49,7 @@ export function forgetApiKey() { cached = null; }
 
 export function getApiKey() {
   const { key } = apiKeyInfo();
-  if (!key) throw new Error(T("TypeSafe API anahtarı bulunamadı: Ayarlar › Jev'den ekleyin.", 'No TypeSafe API key found: add one in Settings › Jev.'));
+  if (!key) throw new Error(T("TypeSafe API anahtarı bulunamadı: Ayarlar › Gelişmiş › Jev'den ekleyin.", 'No TypeSafe API key found: add one in Settings › Advanced › Jev.'));
   return key;
 }
 
